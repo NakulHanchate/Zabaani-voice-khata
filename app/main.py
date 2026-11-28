@@ -31,8 +31,10 @@ from app.db import (
     get_ledger_summary,
     get_total_receivable,
     init_db,
+    paise_to_rupees,
     record_credit_entry,
     record_payment_entry,
+    rupees_to_paise,
     update_transaction_amount,
 )
 from app.gemini_service import extract_from_audio, extract_from_text
@@ -297,9 +299,10 @@ def _apply_extraction(extraction: VoiceExtraction, confirm_new: bool = False) ->
         )
 
     if extraction.intent == "add_credit":
-        items_sum = round(sum(max(i.price, 0.0) for i in extraction.items), 2)
-        total_amount = round(extraction.total_amount, 2) if extraction.total_amount > 0 else items_sum
-        if total_amount <= 0:
+        items_sum_paise = sum(max(rupees_to_paise(i.price), 0) for i in extraction.items)
+        total_paise = rupees_to_paise(extraction.total_amount) if extraction.total_amount > 0 else items_sum_paise
+        total_amount = paise_to_rupees(total_paise)
+        if total_paise <= 0:
             msg = (
                 f"Please mention the rupee amount for {customer_name}'s credit entry."
                 if lang == "en"

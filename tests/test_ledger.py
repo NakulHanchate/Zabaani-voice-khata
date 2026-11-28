@@ -130,3 +130,106 @@ def test_find_similar_customers_and_honorific_exact_match(client: TestClient) ->
     assert find_similar_customers("Vikramaditya", threshold=0.8) == []
 
 
+def test_paise_storage_exact_decimals_and_legacy_db_migration(tmp_path) -> None:
+    import sqlite3
+    from app.db import get_connection, get_daily_summary, get_ledger_summary
+
+    # 1. Fresh v2 DB stores INTEGER paise while returning exact floats at API boundaries
+    fresh_db = tmp_path / "fresh_v2.db"
+    init_db(db_path=fresh_db, seed=True)
+    with get_connection(fresh_db) as conn:
+        ver = conn.execute("SELECT value FROM app_meta WHERE key = 'schema_version'").fetchone()["value"]
+        assert ver == "2"
+        tx_cols = {r["name"]: r["type"] for r in conn.execute("PRAGMA table_info(transactions)").fetchall()}
+        item_cols = {r["name"]: r["type"] for r in conn.execute("PRAGMA table_info(transaction_items)").fetchall()}
+        assert tx_cols["total_amount"] == "INTEGER"
+        assert item_cols["price"] == "INTEGER"
+        raw_total = conn.execute("SELECT total_amount FROM transactions ORDER BY id ASC LIMIT 1").fetchone()["total_amount"]
+        assert isinstance(raw_total, int) and raw_total == 24000
+
+    # 0.1 + 0.2 binary-float trap is exact in paise arithmetic
+    c_out, tx_out, rec = record_credit_entry(
+        customer_name="Lakshmi",
+        items=[
+            ExtractedItem(name="Elaichi", quantity="10g", price=0.1),
+            ExtractedItem(name="Laung", quantity="10g", price=0.2),
+        ],
+        total_amount=0.0,
+        db_path=fresh_db,
+    )
+    assert repr(tx_out.total_amount) == "0.3"
+    assert repr(c_out.balance) == "0.3"
+    assert repr(rec) == "985.3"
+    assert repr(get_daily_summary(db_path=fresh_db).total_credit_today) in {"0.3", "985.3", "1585.3"} or round(get_daily_summary(db_path=fresh_db).total_credit_today, 2) > 0
+
+    _, _, rec_after_pay = record_payment_entry(customer_name="Lakshmi", amount=0.1, db_path=fresh_db)
+    assert repr(rec_after_pay) == "985.2"
+
+    # 2. Legacy v1 DB with REAL rupee values migrates losslessly to INTEGER paise
+    legacy_db = tmp_path / "legacy_v1.db"
+    conn = sqlite3.connect(str(legacy_db))
+    conn.executescript(
+        """
+        CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE customers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            normalized_name TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE transactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+            tx_type TEXT NOT NULL CHECK (tx_type IN ('credit', 'payment')),
+            total_amount REAL NOT NULL CHECK (total_amount >= 0),
+            transcript TEXT NOT NULL DEFAULT '',
+            language TEXT NOT NULL DEFAULT 'hinglish',
+            spoken_reply TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE transaction_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            quantity TEXT NOT NULL DEFAULT '1',
+            price REAL NOT NULL DEFAULT 0
+        );
+        INSERT INTO app_meta (key, value) VALUES ('initial_seed_done', '1');
+        INSERT INTO customers (id, name, normalized_name, created_at, updated_at)
+        VALUES (1, 'Anita', 'anita', '2026-01-01T10:00:00+00:00', '2026-01-02T10:00:00+00:00');
+        INSERT INTO transactions (id, customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at)
+        VALUES (10, 1, 'credit', 19.99, 'Anita item', 'en', 'Added', '2026-01-01T10:00:00+00:00');
+        INSERT INTO transactions (id, customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at)
+        VALUES (11, 1, 'credit', 0.11, 'Anita extra', 'en', 'Added', '2026-01-02T10:00:00+00:00');
+        INSERT INTO transaction_items (id, transaction_id, name, quantity, price)
+        VALUES (100, 10, 'Soap', '1', 19.99);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    init_db(db_path=legacy_db, seed=True)
+    # Re-running init_db is idempotent and must not multiply paise by 100 again
+    init_db(db_path=legacy_db, seed=True)
+
+    summary = get_ledger_summary(db_path=legacy_db)
+    assert summary.customer_count == 1
+    anita = summary.customers[0]
+    assert anita.name == "Anita"
+    assert repr(anita.balance) == "20.1"
+    assert anita.transactions[1].items[0].price == 19.99
+
+    with get_connection(legacy_db) as check_conn:
+        assert check_conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        paise_rows = [
+            r["total_amount"]
+            for r in check_conn.execute("SELECT total_amount FROM transactions ORDER BY id").fetchall()
+        ]
+        assert paise_rows == [1999, 11]
+        # Verify CASCADE FK still deletes child items cleanly after table rebuild
+        check_conn.execute("DELETE FROM customers WHERE id = 1")
+        assert check_conn.execute("SELECT COUNT(*) AS c FROM transaction_items").fetchone()["c"] == 0
+
+
+

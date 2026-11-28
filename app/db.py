@@ -6,6 +6,7 @@ import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Iterator
@@ -22,8 +23,19 @@ from app.models import (
 from app.whatsapp import build_upi_payment_url, build_whatsapp_bill_url
 
 _IST = timezone(timedelta(hours=5, minutes=30))
+CURRENT_SCHEMA_VERSION = 2
 
 _HONORIFIC_RE = re.compile(r"\s+(?:ji|bhai|bhaiya|sir|madam|avaru|garu)$", re.IGNORECASE)
+
+
+def rupees_to_paise(amount: float | int | Decimal) -> int:
+    """Convert an INR rupee figure to exact integer paise."""
+    return int((Decimal(str(amount)) * Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def paise_to_rupees(paise: int) -> float:
+    """Convert integer paise back to an INR rupee float at API/model boundaries."""
+    return int(paise) / 100.0
 
 
 def normalize_customer_name(name: str) -> str:
@@ -67,48 +79,148 @@ def get_connection(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def init_db(db_path: Path | None = None, seed: bool = True) -> None:
-    """Create tables if needed and pre-seed sample Indian kirana ledger data once."""
-    with get_connection(db_path) as conn:
-        conn.executescript(
+def _migrate_to_v2_integer_paise(conn: sqlite3.Connection) -> None:
+    """Migrate legacy REAL rupee tables to INTEGER paise tables cleanly."""
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        conn.execute("BEGIN;")
+        conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS app_meta (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS customers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                normalized_name TEXT NOT NULL UNIQUE,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS transactions (
+            CREATE TABLE transactions_v2 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
                 tx_type TEXT NOT NULL CHECK (tx_type IN ('credit', 'payment')),
-                total_amount REAL NOT NULL CHECK (total_amount >= 0),
+                total_amount INTEGER NOT NULL CHECK (total_amount >= 0),
                 transcript TEXT NOT NULL DEFAULT '',
                 language TEXT NOT NULL DEFAULT 'hinglish',
                 spoken_reply TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
-
-            CREATE TABLE IF NOT EXISTS transaction_items (
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO transactions_v2
+                (id, customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at)
+            SELECT
+                id,
+                customer_id,
+                tx_type,
+                CAST(ROUND(total_amount * 100.0) AS INTEGER),
+                transcript,
+                language,
+                spoken_reply,
+                created_at
+            FROM transactions;
+            """
+        )
+        conn.execute("ALTER TABLE transaction_items RENAME TO transaction_items_old;")
+        conn.execute("DROP TABLE transactions;")
+        conn.execute("ALTER TABLE transactions_v2 RENAME TO transactions;")
+        conn.execute(
+            """
+            CREATE TABLE transaction_items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
                 quantity TEXT NOT NULL DEFAULT '1',
-                price REAL NOT NULL DEFAULT 0
+                price INTEGER NOT NULL DEFAULT 0
             );
-
-            CREATE INDEX IF NOT EXISTS idx_customers_norm ON customers(normalized_name);
-            CREATE INDEX IF NOT EXISTS idx_tx_customer ON transactions(customer_id, created_at DESC);
-            CREATE INDEX IF NOT EXISTS idx_items_tx ON transaction_items(transaction_id);
             """
         )
+        conn.execute(
+            """
+            INSERT INTO transaction_items (id, transaction_id, name, quantity, price)
+            SELECT
+                id,
+                transaction_id,
+                name,
+                quantity,
+                CAST(ROUND(price * 100.0) AS INTEGER)
+            FROM transaction_items_old;
+            """
+        )
+        conn.execute("DROP TABLE transaction_items_old;")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tx_customer ON transactions(customer_id, created_at DESC);"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_items_tx ON transaction_items(transaction_id);"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', ?)",
+            (str(CURRENT_SCHEMA_VERSION),),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+
+def init_db(db_path: Path | None = None, seed: bool = True) -> None:
+    """Create tables if needed, migrate legacy schemas, and pre-seed sample kirana ledger once."""
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            """
+        )
+        has_tx = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'transactions'"
+        ).fetchone() is not None
+
+        if has_tx:
+            ver_row = conn.execute(
+                "SELECT value FROM app_meta WHERE key = 'schema_version'"
+            ).fetchone()
+            current_ver = int(ver_row["value"]) if ver_row is not None else 1
+            if current_ver < CURRENT_SCHEMA_VERSION:
+                _migrate_to_v2_integer_paise(conn)
+        else:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS customers (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    normalized_name TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS transactions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+                    tx_type TEXT NOT NULL CHECK (tx_type IN ('credit', 'payment')),
+                    total_amount INTEGER NOT NULL CHECK (total_amount >= 0),
+                    transcript TEXT NOT NULL DEFAULT '',
+                    language TEXT NOT NULL DEFAULT 'hinglish',
+                    spoken_reply TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS transaction_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    quantity TEXT NOT NULL DEFAULT '1',
+                    price INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_customers_norm ON customers(normalized_name);
+                CREATE INDEX IF NOT EXISTS idx_tx_customer ON transactions(customer_id, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_items_tx ON transaction_items(transaction_id);
+                """
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', ?)",
+                (str(CURRENT_SCHEMA_VERSION),),
+            )
 
         if seed:
             seeded = conn.execute(
@@ -231,7 +343,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                 (
                     customer_id,
                     tx["tx_type"],
-                    tx["total_amount"],
+                    rupees_to_paise(tx["total_amount"]),
                     tx["transcript"],
                     tx["language"],
                     tx["spoken_reply"],
@@ -242,11 +354,13 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
             for item_name, qty, price in tx["items"]:
                 conn.execute(
                     "INSERT INTO transaction_items (transaction_id, name, quantity, price) VALUES (?, ?, ?, ?)",
-                    (tx_id, item_name, qty, price),
+                    (tx_id, item_name, qty, rupees_to_paise(price)),
                 )
 
 
-def _load_customer_transactions(conn: sqlite3.Connection, customer_id: int) -> list[TransactionOut]:
+def _load_customer_transactions_and_paise(
+    conn: sqlite3.Connection, customer_id: int
+) -> tuple[list[TransactionOut], int, int]:
     tx_rows = conn.execute(
         """
         SELECT id, customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at
@@ -258,7 +372,7 @@ def _load_customer_transactions(conn: sqlite3.Connection, customer_id: int) -> l
     ).fetchall()
 
     if not tx_rows:
-        return []
+        return [], 0, 0
 
     tx_ids = [row["id"] for row in tx_rows]
     placeholders = ",".join("?" for _ in tx_ids)
@@ -279,42 +393,50 @@ def _load_customer_transactions(conn: sqlite3.Connection, customer_id: int) -> l
                 id=row["id"],
                 name=row["name"],
                 quantity=row["quantity"],
-                price=round(float(row["price"]), 2),
+                price=paise_to_rupees(row["price"]),
             )
         )
 
-    return [
-        TransactionOut(
-            id=row["id"],
-            customer_id=row["customer_id"],
-            tx_type=row["tx_type"],
-            total_amount=round(float(row["total_amount"]), 2),
-            transcript=row["transcript"],
-            language=row["language"],
-            spoken_reply=row["spoken_reply"],
-            created_at=row["created_at"],
-            items=items_by_tx.get(row["id"], []),
+    credit_paise = 0
+    paid_paise = 0
+    tx_list: list[TransactionOut] = []
+    for row in tx_rows:
+        amt_paise = int(row["total_amount"])
+        if row["tx_type"] == "credit":
+            credit_paise += amt_paise
+        else:
+            paid_paise += amt_paise
+        tx_list.append(
+            TransactionOut(
+                id=row["id"],
+                customer_id=row["customer_id"],
+                tx_type=row["tx_type"],
+                total_amount=paise_to_rupees(amt_paise),
+                transcript=row["transcript"],
+                language=row["language"],
+                spoken_reply=row["spoken_reply"],
+                created_at=row["created_at"],
+                items=items_by_tx.get(row["id"], []),
+            )
         )
-        for row in tx_rows
-    ]
+    return tx_list, credit_paise, paid_paise
 
 
-def _build_customer_out(conn: sqlite3.Connection, row: sqlite3.Row) -> CustomerLedgerOut:
-    transactions = _load_customer_transactions(conn, row["id"])
-    total_credit = round(
-        sum(tx.total_amount for tx in transactions if tx.tx_type == "credit"), 2
-    )
-    total_paid = round(
-        sum(tx.total_amount for tx in transactions if tx.tx_type == "payment"), 2
-    )
-    balance = round(total_credit - total_paid, 2)
+def _build_customer_out_and_balance_paise(
+    conn: sqlite3.Connection, row: sqlite3.Row
+) -> tuple[CustomerLedgerOut, int]:
+    transactions, credit_paise, paid_paise = _load_customer_transactions_and_paise(conn, row["id"])
+    balance_paise = credit_paise - paid_paise
+    total_credit = paise_to_rupees(credit_paise)
+    total_paid = paise_to_rupees(paid_paise)
+    balance = paise_to_rupees(balance_paise)
     whatsapp_url = build_whatsapp_bill_url(
         customer_name=row["name"],
         balance=balance,
         transactions=transactions,
     )
     upi_url = build_upi_payment_url(balance)
-    return CustomerLedgerOut(
+    out = CustomerLedgerOut(
         id=row["id"],
         name=row["name"],
         balance=balance,
@@ -326,6 +448,12 @@ def _build_customer_out(conn: sqlite3.Connection, row: sqlite3.Row) -> CustomerL
         upi_url=upi_url,
         transactions=transactions,
     )
+    return out, balance_paise
+
+
+def _build_customer_out(conn: sqlite3.Connection, row: sqlite3.Row) -> CustomerLedgerOut:
+    out, _ = _build_customer_out_and_balance_paise(conn, row)
+    return out
 
 
 def get_ledger_summary(search: str = "", db_path: Path | None = None) -> LedgerSummaryOut:
@@ -336,8 +464,9 @@ def get_ledger_summary(search: str = "", db_path: Path | None = None) -> LedgerS
             "SELECT id, name, normalized_name, created_at, updated_at FROM customers ORDER BY updated_at DESC, id DESC"
         ).fetchall()
 
-        all_customers = [_build_customer_out(conn, row) for row in all_rows]
-        total_receivable = round(sum(max(c.balance, 0.0) for c in all_customers), 2)
+        built = [_build_customer_out_and_balance_paise(conn, row) for row in all_rows]
+        all_customers = [cust for cust, _ in built]
+        total_receivable = paise_to_rupees(sum(max(bal_paise, 0) for _, bal_paise in built))
 
         if query:
             filtered = [
@@ -446,23 +575,25 @@ def record_credit_entry(
 ) -> tuple[CustomerLedgerOut, TransactionOut, float]:
     """Insert a credit (udhaar) transaction and return updated customer, transaction, and total receivables."""
     now_iso = _utc_now_iso()
-    cleaned_items = [
-        ExtractedItem(
-            name=item.name.strip() or "Item",
-            quantity=(item.quantity or "1").strip() or "1",
-            price=round(max(float(item.price), 0.0), 2),
-        )
-        for item in items
-        if item.name.strip() or item.price > 0
-    ]
+    item_entries: list[tuple[str, str, int]] = []
+    for item in items:
+        if item.name.strip() or item.price > 0:
+            price_paise = max(rupees_to_paise(item.price), 0)
+            item_entries.append(
+                (
+                    item.name.strip() or "Item",
+                    (item.quantity or "1").strip() or "1",
+                    price_paise,
+                )
+            )
 
-    items_sum = round(sum(item.price for item in cleaned_items), 2)
-    resolved_total = round(float(total_amount), 2) if total_amount > 0 else items_sum
-    if resolved_total <= 0:
+    items_sum_paise = sum(price_paise for _, _, price_paise in item_entries)
+    resolved_total_paise = rupees_to_paise(total_amount) if total_amount > 0 else items_sum_paise
+    if resolved_total_paise <= 0:
         raise ValueError("Credit amount must be greater than zero.")
 
-    if not cleaned_items:
-        cleaned_items = [ExtractedItem(name="General Udhaar", quantity="1", price=resolved_total)]
+    if not item_entries:
+        item_entries = [("General Udhaar", "1", resolved_total_paise)]
 
     with get_connection(db_path) as conn:
         customer_id = _get_or_create_customer_id(conn, customer_name, now_iso)
@@ -472,14 +603,14 @@ def record_credit_entry(
                 (customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at)
             VALUES (?, 'credit', ?, ?, ?, ?, ?)
             """,
-            (customer_id, resolved_total, transcript, language, spoken_reply, now_iso),
+            (customer_id, resolved_total_paise, transcript, language, spoken_reply, now_iso),
         )
         tx_id = int(tx_cur.lastrowid)
 
-        for item in cleaned_items:
+        for item_name, qty, price_paise in item_entries:
             conn.execute(
                 "INSERT INTO transaction_items (transaction_id, name, quantity, price) VALUES (?, ?, ?, ?)",
-                (tx_id, item.name, item.quantity, item.price),
+                (tx_id, item_name, qty, price_paise),
             )
 
         row = conn.execute(
@@ -502,8 +633,8 @@ def record_payment_entry(
     db_path: Path | None = None,
 ) -> tuple[CustomerLedgerOut, TransactionOut, float]:
     """Insert a payment (jama) transaction and return updated customer, transaction, and total receivables."""
-    resolved_amount = round(float(amount), 2)
-    if resolved_amount <= 0:
+    resolved_amount_paise = rupees_to_paise(amount)
+    if resolved_amount_paise <= 0:
         raise ValueError("Payment amount must be greater than zero.")
 
     now_iso = _utc_now_iso()
@@ -515,7 +646,7 @@ def record_payment_entry(
                 (customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at)
             VALUES (?, 'payment', ?, ?, ?, ?, ?)
             """,
-            (customer_id, resolved_amount, transcript, language, spoken_reply, now_iso),
+            (customer_id, resolved_amount_paise, transcript, language, spoken_reply, now_iso),
         )
         tx_id = int(tx_cur.lastrowid)
 
@@ -571,8 +702,8 @@ def update_transaction_amount(
     db_path: Path | None = None,
 ) -> tuple[CustomerLedgerOut, TransactionOut, float]:
     """Update a transaction's INR amount (quick inline edit) and recalculate balances."""
-    resolved = round(float(new_amount), 2)
-    if resolved <= 0:
+    resolved_paise = rupees_to_paise(new_amount)
+    if resolved_paise <= 0:
         raise ValueError("Transaction amount must be greater than zero.")
 
     with get_connection(db_path) as conn:
@@ -587,7 +718,7 @@ def update_transaction_amount(
         now_iso = _utc_now_iso()
         conn.execute(
             "UPDATE transactions SET total_amount = ? WHERE id = ?",
-            (resolved, transaction_id),
+            (resolved_paise, transaction_id),
         )
         # Keep single-item bills synchronized with the edited total
         item_rows = conn.execute(
@@ -597,7 +728,7 @@ def update_transaction_amount(
         if len(item_rows) == 1:
             conn.execute(
                 "UPDATE transaction_items SET price = ? WHERE id = ?",
-                (resolved, item_rows[0]["id"]),
+                (resolved_paise, item_rows[0]["id"]),
             )
         conn.execute(
             "UPDATE customers SET updated_at = ? WHERE id = ?",
@@ -619,15 +750,18 @@ def get_daily_summary(db_path: Path | None = None) -> DailySummaryOut:
     today_ist = datetime.now(_IST).date()
     summary = get_ledger_summary(db_path=db_path)
 
-    total_credit_today = 0.0
-    total_paid_today = 0.0
+    total_credit_today_paise = 0
+    total_paid_today_paise = 0
     credit_count_today = 0
     payment_count_today = 0
 
-    for customer in summary.customers:
-        for tx in customer.transactions:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT tx_type, total_amount, created_at FROM transactions"
+        ).fetchall()
+        for row in rows:
             try:
-                tx_dt = datetime.fromisoformat(tx.created_at)
+                tx_dt = datetime.fromisoformat(row["created_at"])
                 if tx_dt.tzinfo is None:
                     tx_dt = tx_dt.replace(tzinfo=timezone.utc)
                 tx_date = tx_dt.astimezone(_IST).date()
@@ -635,17 +769,18 @@ def get_daily_summary(db_path: Path | None = None) -> DailySummaryOut:
                 continue
             if tx_date != today_ist:
                 continue
-            if tx.tx_type == "credit":
-                total_credit_today += tx.total_amount
+            amt_paise = int(row["total_amount"])
+            if row["tx_type"] == "credit":
+                total_credit_today_paise += amt_paise
                 credit_count_today += 1
             else:
-                total_paid_today += tx.total_amount
+                total_paid_today_paise += amt_paise
                 payment_count_today += 1
 
     return DailySummaryOut(
         date=today_ist.isoformat(),
-        total_credit_today=round(total_credit_today, 2),
-        total_paid_today=round(total_paid_today, 2),
+        total_credit_today=paise_to_rupees(total_credit_today_paise),
+        total_paid_today=paise_to_rupees(total_paid_today_paise),
         credit_count_today=credit_count_today,
         payment_count_today=payment_count_today,
         total_receivable=summary.total_receivable,

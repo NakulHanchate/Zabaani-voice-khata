@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import quote
 
 from app.config import get_shop_name, get_shop_upi_id
 from app.models import TransactionOut
 
 
+def _round_display_decimal(amount: float) -> Decimal:
+    return Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def format_inr(amount: float) -> str:
     """Format an INR amount cleanly without unnecessary .00 decimals."""
-    rounded = round(float(amount), 2)
-    if rounded.is_integer():
-        return f"₹{int(rounded):,}"
-    return f"₹{rounded:,.2f}"
+    dec = _round_display_decimal(float(amount))
+    if dec == dec.to_integral_value():
+        return f"₹{int(dec):,}"
+    return f"₹{float(dec):,.2f}"
 
 
 def _format_upi_amount(amount: float) -> str:
-    rounded = round(float(amount), 2)
-    if rounded.is_integer():
-        return str(int(rounded))
-    return f"{rounded:.2f}"
+    dec = _round_display_decimal(float(amount))
+    if dec == dec.to_integral_value():
+        return str(int(dec))
+    return f"{dec:.2f}"
 
 
 def build_upi_payment_url(
@@ -29,8 +34,8 @@ def build_upi_payment_url(
     shop_name: str | None = None,
 ) -> str:
     """Build a standard upi://pay deep link for pending balances."""
-    rounded = round(float(amount), 2)
-    if rounded <= 0:
+    dec = _round_display_decimal(float(amount))
+    if dec <= 0:
         return ""
     resolved_upi = (upi_id or get_shop_upi_id()).strip()
     resolved_shop = (shop_name or get_shop_name()).strip()
@@ -39,7 +44,7 @@ def build_upi_payment_url(
     return (
         f"upi://pay?pa={quote(resolved_upi, safe='@._-')}"
         f"&pn={quote(resolved_shop, safe='')}"
-        f"&am={_format_upi_amount(rounded)}&cu=INR"
+        f"&am={_format_upi_amount(float(dec))}&cu=INR"
     )
 
 
