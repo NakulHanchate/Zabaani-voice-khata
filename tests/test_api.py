@@ -1176,6 +1176,21 @@ def test_customer_cards_include_deterministic_avatars_and_status_chips(client: T
     assert ".innerHTML" not in js
 
 
+def test_typography_fonts_fallback_stack_and_sw_caching(client: TestClient) -> None:
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    sw = client.get("/sw.js").text
+    assert "family=Inter" in html
+    assert "Noto+Sans+Devanagari" in html
+    assert "Noto+Sans+Kannada" in html
+    assert "display=swap" in html
+    assert '"Inter", "Noto Sans Devanagari", "Noto Sans Kannada", system-ui' in css
+    assert "line-height: 1.5;" in css
+    assert "text-wrap: balance;" in css
+    assert "zabaani-fonts-v1" in sw
+    assert "fonts.gstatic.com" in sw
+
+
 
 
 

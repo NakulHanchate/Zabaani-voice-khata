@@ -2,6 +2,7 @@
 
 const STATIC_CACHE = 'zabaani-static-v1';
 const API_CACHE = 'zabaani-api-v1';
+const FONT_CACHE = 'zabaani-fonts-v1';
 
 const APP_SHELL_URLS = [
   '/',
@@ -30,7 +31,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k !== STATIC_CACHE && k !== API_CACHE)
+            .filter((k) => k !== STATIC_CACHE && k !== API_CACHE && k !== FONT_CACHE)
             .map((k) => caches.delete(k)),
         ),
       )
@@ -43,6 +44,34 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') {
+    event.respondWith(
+      caches.open(FONT_CACHE).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) {
+          fetch(request)
+            .then((fresh) => {
+              if (fresh && (fresh.ok || fresh.type === 'opaque')) {
+                cache.put(request, fresh).catch(() => undefined);
+              }
+            })
+            .catch(() => undefined);
+          return cached;
+        }
+        try {
+          const fresh = await fetch(request);
+          if (fresh && (fresh.ok || fresh.type === 'opaque')) {
+            cache.put(request, fresh.clone()).catch(() => undefined);
+          }
+          return fresh;
+        } catch {
+          return new Response('', { status: 504, statusText: 'Font offline' });
+        }
+      }),
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
   // Network-first for GET /api/ledger so fresh data caches and works offline
