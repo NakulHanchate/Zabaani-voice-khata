@@ -865,6 +865,43 @@ def test_ask_ledger_allow_listed_tools_and_unknown_function_rejection(
     assert 'id="ask-ledger-mic-btn"' in html
 
 
+def test_voice_credit_fills_remembered_item_price_and_allows_edit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_unpriced_aata(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="add_credit",
+            customer_name="Ramesh",
+            items=[ExtractedItem(name="aata", quantity="2 kilo", price=0.0)],
+            total_amount=0.0,
+            spoken_reply="Ramesh ke khaate mein 2 kilo aata likh diya.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_unpriced_aata)
+    res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaMockedKey12345"},
+        json={"text": "Ramesh ko 2 kilo aata"},
+    ).json()
+
+    assert res["ok"] is True
+    assert res["total_amount"] == 90.0  # Filled from seeded '2 kilo Aata = 90'
+    assert res["items"][0]["price"] == 90.0
+    assert res["items"][0]["price_source"] == "remembered"
+    assert res["transaction"]["items"][0]["price_source"] == "remembered"
+    assert res["customer"]["balance"] == 470.0  # 380 + 90
+
+    # User can edit the remembered amount via inline edit PATCH endpoint
+    tx_id = res["transaction"]["id"]
+    patched = client.patch(f"/api/transactions/{tx_id}", json={"total_amount": 100.0}).json()
+    assert patched["customer"]["balance"] == 480.0
+    assert "remembered" in client.get("/static/app.js").text
+
+
+
 
 
 

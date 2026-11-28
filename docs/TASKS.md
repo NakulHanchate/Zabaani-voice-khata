@@ -15,7 +15,7 @@
 | 11 | Task 7: Optional PIN lock | P1 | A Stabilize | done | Added optional `SHOP_PIN` enforcement on `/api/*` (exempting `/health`, `/api/status`, `/api/auth`), HMAC-SHA256 signed HTTP-only cookie (`POST /api/auth`, `/api/auth/logout`), 5-attempt/60s IP rate limit (`429`), PIN unlock UI screen + Lock button, and auth/rate-limit tests. |
 | 12 | Task 9: Photo-to-khata import | P1 | B Features | done | Depends on 1,2,3,5; added `ImportExtraction` Gemini Vision extraction + offline `DEMO_MODE` support, `POST /api/import/photo` (10MB cap, MIME validation, keyless `key_not_set`), `POST /api/import/commit`, upload + editable preview UI in `#ledger-section`, and tests proving nothing saves before confirm. |
 | 13 | Task 10: Ask your ledger (natural-language queries) | P1 | B Features | done | Depends on 2,5; added 4 allow-listed read-only query functions (`top_debtors`, `customer_balance`, `total_credit`, `overdue_customers` — zero SQL generation), Gemini function calling dispatcher rejecting unknown tools, `POST /api/ask` (JSON + voice upload), UI Ask panel, and mocked tests. |
-| 14 | Task 12: Item price memory | P1 | B Features | pending | Depends on 5 |
+| 14 | Task 12: Item price memory | P1 | B Features | done | Depends on 5; added `item_prices` table + `price_source` column (`schema_version=3` with v2 backfill), quantity parser scaling `kg`/`g`/`liter`/`ml`/exact unparseable fallback, `price=0` fill tagging `'remembered'` in UI & API + inline editability, and unit/API tests. |
 | 15 | Task 13: Offline-first PWA | P1 | B Features | pending | Depends on 6 |
 | 16 | Task 14: More languages (ta, te, mr, bn) | P1 | B Features | pending | |
 | 17 | Task 15: Per-customer credit limits | P1 | B Features | pending | Depends on 5 |

@@ -13,6 +13,10 @@ class ExtractedItem(BaseModel):
     name: str = Field(description="Item name, e.g. 'aata', 'tel', 'chawal'.")
     quantity: str = Field(default="1", description="Quantity and unit, e.g. '2 kilo', '1 liter'.")
     price: float = Field(default=0.0, ge=0.0, description="Item total price in INR.")
+    price_source: Literal["explicit", "remembered"] = Field(
+        default="explicit",
+        description="Whether price was spoken directly ('explicit') or filled from item price memory ('remembered').",
+    )
 
 
 class VoiceExtraction(BaseModel):
@@ -60,6 +64,7 @@ class TransactionItemOut(BaseModel):
     name: str
     quantity: str
     price: float
+    price_source: Literal["explicit", "remembered"] = "explicit"
 
 
 class TransactionOut(BaseModel):

@@ -758,7 +758,18 @@ function renderResultCard(payload) {
       const tr = document.createElement('tr');
       const tdName = document.createElement('td');
       tdName.className = 'py-2 px-3 font-medium text-zinc-900';
-      tdName.textContent = item.name;
+      const nameWrap = document.createElement('span');
+      nameWrap.className = 'inline-flex flex-wrap items-center gap-1.5';
+      const nameText = document.createElement('span');
+      nameText.textContent = item.name;
+      nameWrap.appendChild(nameText);
+      if (item.price_source === 'remembered') {
+        const memTag = document.createElement('span');
+        memTag.className = 'px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-900 border border-sky-300 text-[10px] font-extrabold uppercase tracking-wide';
+        memTag.textContent = 'remembered';
+        nameWrap.appendChild(memTag);
+      }
+      tdName.appendChild(nameWrap);
 
       const tdQty = document.createElement('td');
       tdQty.className = 'py-2 px-3 text-zinc-700';
@@ -873,7 +884,16 @@ function buildTransactionRow(customer, tx) {
       const itemLi = document.createElement('li');
       itemLi.className = 'flex items-center justify-between gap-2';
       const label = document.createElement('span');
-      label.textContent = item.quantity ? `${item.name} (${item.quantity})` : item.name;
+      label.className = 'inline-flex flex-wrap items-center gap-1.5';
+      const labelText = document.createElement('span');
+      labelText.textContent = item.quantity ? `${item.name} (${item.quantity})` : item.name;
+      label.appendChild(labelText);
+      if (item.price_source === 'remembered') {
+        const memTag = document.createElement('span');
+        memTag.className = 'px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 border border-sky-300 text-[10px] font-bold';
+        memTag.textContent = 'remembered';
+        label.appendChild(memTag);
+      }
       const price = document.createElement('span');
       price.className = 'font-bold tabular-nums';
       price.textContent = formatInr(item.price);

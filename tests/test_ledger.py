@@ -139,7 +139,7 @@ def test_paise_storage_exact_decimals_and_legacy_db_migration(tmp_path) -> None:
     init_db(db_path=fresh_db, seed=True)
     with get_connection(fresh_db) as conn:
         ver = conn.execute("SELECT value FROM app_meta WHERE key = 'schema_version'").fetchone()["value"]
-        assert ver == "2"
+        assert int(ver) >= 2
         tx_cols = {r["name"]: r["type"] for r in conn.execute("PRAGMA table_info(transactions)").fetchall()}
         item_cols = {r["name"]: r["type"] for r in conn.execute("PRAGMA table_info(transaction_items)").fetchall()}
         assert tx_cols["total_amount"] == "INTEGER"
@@ -318,6 +318,43 @@ def test_fifo_aging_buckets_and_recovery_priority(tmp_path) -> None:
     assert rec.total_pending == 500.0
     assert rec.total_8_30 == 250.0
     assert rec.total_30_plus == 150.0
+
+
+def test_item_price_memory_parseable_and_unparseable(tmp_path) -> None:
+    from app.db import fill_remembered_item_prices
+
+    db = tmp_path / "price_mem.db"
+    init_db(db_path=db, seed=True)
+
+    # Seeded 'Aata' was 2 kilo = 90.0 -> unit price 45/kilo
+    filled = fill_remembered_item_prices(
+        [
+            ExtractedItem(name="aata", quantity="2 kilo", price=0.0),
+            ExtractedItem(name="Aata", quantity="500g", price=0.0),
+        ],
+        db_path=db,
+    )
+    assert filled[0].price == 90.0 and filled[0].price_source == "remembered"
+    assert filled[1].price == 22.5 and filled[1].price_source == "remembered"
+
+    # Unparseable quantity ('bada dabba') only reuses total for matching unparseable quantity string
+    record_credit_entry(
+        customer_name="Ramesh",
+        items=[ExtractedItem(name="Ghee", quantity="bada dabba", price=320.0)],
+        total_amount=320.0,
+        db_path=db,
+    )
+    same_unparseable = fill_remembered_item_prices(
+        [ExtractedItem(name="ghee", quantity="bada dabba", price=0.0)],
+        db_path=db,
+    )
+    diff_unparseable = fill_remembered_item_prices(
+        [ExtractedItem(name="ghee", quantity="chota dabba", price=0.0)],
+        db_path=db,
+    )
+    assert same_unparseable[0].price == 320.0 and same_unparseable[0].price_source == "remembered"
+    assert diff_unparseable[0].price == 0.0
+
 
 
 

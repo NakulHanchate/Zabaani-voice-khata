@@ -30,9 +30,69 @@ from app.whatsapp import (
 )
 
 _IST = timezone(timedelta(hours=5, minutes=30))
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 _HONORIFIC_RE = re.compile(r"\s+(?:ji|bhai|bhaiya|sir|madam|avaru|garu)$", re.IGNORECASE)
+_QTY_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(.*)$")
+_IGNORED_MEMORY_ITEMS = {"general udhaar", "opening balance (photo import)", "demo item"}
+_UNIT_ALIASES: dict[str, tuple[str, float]] = {
+    "": ("unit", 1.0),
+    "unit": ("unit", 1.0),
+    "units": ("unit", 1.0),
+    "pc": ("unit", 1.0),
+    "pcs": ("unit", 1.0),
+    "piece": ("unit", 1.0),
+    "pieces": ("unit", 1.0),
+    "kg": ("kilo", 1.0),
+    "kgs": ("kilo", 1.0),
+    "kilo": ("kilo", 1.0),
+    "kilos": ("kilo", 1.0),
+    "kilogram": ("kilo", 1.0),
+    "kilograms": ("kilo", 1.0),
+    "g": ("kilo", 0.001),
+    "gm": ("kilo", 0.001),
+    "gms": ("kilo", 0.001),
+    "gram": ("kilo", 0.001),
+    "grams": ("kilo", 0.001),
+    "l": ("liter", 1.0),
+    "ltr": ("liter", 1.0),
+    "litre": ("liter", 1.0),
+    "litres": ("liter", 1.0),
+    "liter": ("liter", 1.0),
+    "liters": ("liter", 1.0),
+    "ml": ("liter", 0.001),
+    "pack": ("pack", 1.0),
+    "packs": ("pack", 1.0),
+    "pkt": ("pack", 1.0),
+    "pkts": ("pack", 1.0),
+    "dozen": ("dozen", 1.0),
+}
+
+
+def normalize_item_name(name: str) -> str:
+    """Normalize an item name for case-insensitive price memory lookups."""
+    return " ".join(name.strip().lower().split())
+
+
+def parse_quantity(quantity: str) -> tuple[float, str] | None:
+    """Parse quantities like '2 kilo' or '500g' -> (normalized_amount, canonical_unit) or None."""
+    cleaned = " ".join((quantity or "").strip().lower().split())
+    if not cleaned:
+        return (1.0, "unit")
+    match = _QTY_RE.match(cleaned)
+    if not match:
+        return None
+    try:
+        num = float(match.group(1))
+    except ValueError:
+        return None
+    if num <= 0:
+        return None
+    raw_unit = match.group(2).strip()
+    if raw_unit in _UNIT_ALIASES:
+        canon_unit, scale = _UNIT_ALIASES[raw_unit]
+        return (num * scale, canon_unit)
+    return (num, raw_unit)
 
 
 def rupees_to_paise(amount: float | int | Decimal) -> int:
@@ -156,8 +216,7 @@ def _migrate_to_v2_integer_paise(conn: sqlite3.Connection) -> None:
             "CREATE INDEX IF NOT EXISTS idx_items_tx ON transaction_items(transaction_id);"
         )
         conn.execute(
-            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', ?)",
-            (str(CURRENT_SCHEMA_VERSION),),
+            "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', '2')"
         )
         conn.commit()
     except Exception:
@@ -165,6 +224,85 @@ def _migrate_to_v2_integer_paise(conn: sqlite3.Connection) -> None:
         raise
     finally:
         conn.execute("PRAGMA foreign_keys = ON;")
+
+
+def _upsert_item_price_conn(
+    conn: sqlite3.Connection,
+    name: str,
+    quantity: str,
+    price_paise: int,
+    now_iso: str,
+) -> None:
+    norm_name = normalize_item_name(name)
+    if not norm_name or norm_name in _IGNORED_MEMORY_ITEMS or price_paise <= 0:
+        return
+    clean_qty = " ".join((quantity or "1").strip().split()) or "1"
+    parsed = parse_quantity(clean_qty)
+    if parsed is not None:
+        amount_units, unit = parsed
+        unit_price_paise = int(round(price_paise / amount_units))
+    else:
+        unit = ""
+        unit_price_paise = price_paise
+
+    conn.execute(
+        """
+        INSERT INTO item_prices
+            (normalized_name, display_name, last_unit_price, unit, last_quantity, last_total_price, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(normalized_name) DO UPDATE SET
+            display_name = excluded.display_name,
+            last_unit_price = excluded.last_unit_price,
+            unit = excluded.unit,
+            last_quantity = excluded.last_quantity,
+            last_total_price = excluded.last_total_price,
+            updated_at = excluded.updated_at
+        """,
+        (norm_name, name.strip(), unit_price_paise, unit, clean_qty, price_paise, now_iso),
+    )
+
+
+def _ensure_item_prices_schema(conn: sqlite3.Connection) -> None:
+    """Create item_prices table & price_source column (v3), backfilling existing items."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(transaction_items)").fetchall()}
+    if "price_source" not in cols:
+        conn.execute(
+            "ALTER TABLE transaction_items ADD COLUMN price_source TEXT NOT NULL DEFAULT 'explicit'"
+        )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS item_prices (
+            normalized_name TEXT PRIMARY KEY,
+            display_name TEXT NOT NULL,
+            last_unit_price INTEGER NOT NULL CHECK (last_unit_price >= 0),
+            unit TEXT NOT NULL DEFAULT '',
+            last_quantity TEXT NOT NULL DEFAULT '1',
+            last_total_price INTEGER NOT NULL CHECK (last_total_price >= 0),
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+    rows = conn.execute(
+        """
+        SELECT ti.name, ti.quantity, ti.price, t.created_at
+        FROM transaction_items ti
+        JOIN transactions t ON t.id = ti.transaction_id
+        WHERE t.tx_type = 'credit' AND ti.price > 0
+        ORDER BY t.created_at ASC, ti.id ASC
+        """
+    ).fetchall()
+    for row in rows:
+        _upsert_item_price_conn(
+            conn,
+            row["name"],
+            row["quantity"],
+            int(row["price"]),
+            row["created_at"],
+        )
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', ?)",
+        (str(CURRENT_SCHEMA_VERSION),),
+    )
 
 
 def init_db(db_path: Path | None = None, seed: bool = True) -> None:
@@ -187,8 +325,11 @@ def init_db(db_path: Path | None = None, seed: bool = True) -> None:
                 "SELECT value FROM app_meta WHERE key = 'schema_version'"
             ).fetchone()
             current_ver = int(ver_row["value"]) if ver_row is not None else 1
-            if current_ver < CURRENT_SCHEMA_VERSION:
+            if current_ver < 2:
                 _migrate_to_v2_integer_paise(conn)
+                current_ver = 2
+            if current_ver < CURRENT_SCHEMA_VERSION:
+                _ensure_item_prices_schema(conn)
         else:
             conn.executescript(
                 """
@@ -216,7 +357,18 @@ def init_db(db_path: Path | None = None, seed: bool = True) -> None:
                     transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
                     name TEXT NOT NULL,
                     quantity TEXT NOT NULL DEFAULT '1',
-                    price INTEGER NOT NULL DEFAULT 0
+                    price INTEGER NOT NULL DEFAULT 0,
+                    price_source TEXT NOT NULL DEFAULT 'explicit'
+                );
+
+                CREATE TABLE IF NOT EXISTS item_prices (
+                    normalized_name TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    last_unit_price INTEGER NOT NULL CHECK (last_unit_price >= 0),
+                    unit TEXT NOT NULL DEFAULT '',
+                    last_quantity TEXT NOT NULL DEFAULT '1',
+                    last_total_price INTEGER NOT NULL CHECK (last_total_price >= 0),
+                    updated_at TEXT NOT NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_customers_norm ON customers(normalized_name);
@@ -359,10 +511,12 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
             )
             tx_id = tx_cur.lastrowid
             for item_name, qty, price in tx["items"]:
+                price_p = rupees_to_paise(price)
                 conn.execute(
-                    "INSERT INTO transaction_items (transaction_id, name, quantity, price) VALUES (?, ?, ?, ?)",
-                    (tx_id, item_name, qty, rupees_to_paise(price)),
+                    "INSERT INTO transaction_items (transaction_id, name, quantity, price, price_source) VALUES (?, ?, ?, ?, 'explicit')",
+                    (tx_id, item_name, qty, price_p),
                 )
+                _upsert_item_price_conn(conn, item_name, qty, price_p, tx_ts)
 
 
 def _parse_iso_utc(value: str) -> datetime:
@@ -450,7 +604,7 @@ def _load_customer_transactions_and_paise(
     placeholders = ",".join("?" for _ in tx_ids)
     item_rows = conn.execute(
         f"""
-        SELECT id, transaction_id, name, quantity, price
+        SELECT id, transaction_id, name, quantity, price, price_source
         FROM transaction_items
         WHERE transaction_id IN ({placeholders})
         ORDER BY id ASC
@@ -466,6 +620,7 @@ def _load_customer_transactions_and_paise(
                 name=row["name"],
                 quantity=row["quantity"],
                 price=paise_to_rupees(row["price"]),
+                price_source="remembered" if row["price_source"] == "remembered" else "explicit",
             )
         )
 
@@ -640,6 +795,66 @@ def _get_or_create_customer_id(conn: sqlite3.Connection, raw_name: str, now_iso:
     return int(cur.lastrowid)
 
 
+def fill_remembered_item_prices(
+    items: list[ExtractedItem],
+    db_path: Path | None = None,
+) -> list[ExtractedItem]:
+    """Populate price=0 items from item_prices memory and mark price_source='remembered'."""
+    if not items:
+        return []
+    resolved: list[ExtractedItem] = []
+    with get_connection(db_path) as conn:
+        for item in items:
+            if item.price > 0:
+                resolved.append(
+                    item.model_copy(update={"price_source": "explicit"})
+                )
+                continue
+
+            norm = normalize_item_name(item.name)
+            row = (
+                conn.execute(
+                    """
+                    SELECT last_unit_price, unit, last_quantity, last_total_price
+                    FROM item_prices
+                    WHERE normalized_name = ?
+                    """,
+                    (norm,),
+                ).fetchone()
+                if norm
+                else None
+            )
+            if row is None:
+                resolved.append(item.model_copy())
+                continue
+
+            qty_str = (item.quantity or "1").strip() or "1"
+            parsed = parse_quantity(qty_str)
+            remembered_paise = 0
+
+            if parsed is not None and row["unit"]:
+                amount_units, unit = parsed
+                if unit == row["unit"]:
+                    remembered_paise = int(round(amount_units * int(row["last_unit_price"])))
+                elif unit == "unit":
+                    remembered_paise = int(round(amount_units * int(row["last_unit_price"])))
+            elif qty_str.lower() == str(row["last_quantity"]).strip().lower():
+                remembered_paise = int(row["last_total_price"])
+
+            if remembered_paise > 0:
+                resolved.append(
+                    item.model_copy(
+                        update={
+                            "price": paise_to_rupees(remembered_paise),
+                            "price_source": "remembered",
+                        }
+                    )
+                )
+            else:
+                resolved.append(item.model_copy())
+    return resolved
+
+
 def record_credit_entry(
     customer_name: str,
     items: list[ExtractedItem],
@@ -651,25 +866,27 @@ def record_credit_entry(
 ) -> tuple[CustomerLedgerOut, TransactionOut, float]:
     """Insert a credit (udhaar) transaction and return updated customer, transaction, and total receivables."""
     now_iso = _utc_now_iso()
-    item_entries: list[tuple[str, str, int]] = []
+    item_entries: list[tuple[str, str, int, str]] = []
     for item in items:
         if item.name.strip() or item.price > 0:
             price_paise = max(rupees_to_paise(item.price), 0)
+            src = "remembered" if getattr(item, "price_source", "explicit") == "remembered" else "explicit"
             item_entries.append(
                 (
                     item.name.strip() or "Item",
                     (item.quantity or "1").strip() or "1",
                     price_paise,
+                    src,
                 )
             )
 
-    items_sum_paise = sum(price_paise for _, _, price_paise in item_entries)
+    items_sum_paise = sum(price_paise for _, _, price_paise, _ in item_entries)
     resolved_total_paise = rupees_to_paise(total_amount) if total_amount > 0 else items_sum_paise
     if resolved_total_paise <= 0:
         raise ValueError("Credit amount must be greater than zero.")
 
     if not item_entries:
-        item_entries = [("General Udhaar", "1", resolved_total_paise)]
+        item_entries = [("General Udhaar", "1", resolved_total_paise, "explicit")]
 
     with get_connection(db_path) as conn:
         customer_id = _get_or_create_customer_id(conn, customer_name, now_iso)
@@ -683,11 +900,13 @@ def record_credit_entry(
         )
         tx_id = int(tx_cur.lastrowid)
 
-        for item_name, qty, price_paise in item_entries:
+        for item_name, qty, price_paise, src in item_entries:
             conn.execute(
-                "INSERT INTO transaction_items (transaction_id, name, quantity, price) VALUES (?, ?, ?, ?)",
-                (tx_id, item_name, qty, price_paise),
+                "INSERT INTO transaction_items (transaction_id, name, quantity, price, price_source) VALUES (?, ?, ?, ?, ?)",
+                (tx_id, item_name, qty, price_paise, src),
             )
+            if src == "explicit" and price_paise > 0:
+                _upsert_item_price_conn(conn, item_name, qty, price_paise, now_iso)
 
         row = conn.execute(
             "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",

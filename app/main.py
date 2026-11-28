@@ -33,6 +33,7 @@ from app.db import (
     clean_display_name,
     delete_customer,
     delete_transaction,
+    fill_remembered_item_prices,
     find_customer_by_name,
     find_similar_customers,
     get_customer_by_id,
@@ -404,7 +405,8 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
         )
 
     if extraction.intent == "add_credit":
-        items_sum_paise = sum(max(rupees_to_paise(i.price), 0) for i in extraction.items)
+        resolved_items = fill_remembered_item_prices(extraction.items)
+        items_sum_paise = sum(max(rupees_to_paise(i.price), 0) for i in resolved_items)
         total_paise = rupees_to_paise(extraction.total_amount) if extraction.total_amount > 0 else items_sum_paise
         total_amount = paise_to_rupees(total_paise)
         if total_paise <= 0:
@@ -423,7 +425,7 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
                 tts_locale=locale,
                 intent="add_credit",
                 customer_name=customer_name,
-                items=extraction.items,
+                items=resolved_items,
                 spoken_reply=msg,
                 total_receivable=get_total_receivable(),
             )
@@ -436,13 +438,13 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
                     customer_name=customer_name,
                     suggestions=similar,
                     can_confirm_new=True,
-                    items=extraction.items,
+                    items=resolved_items,
                     total_amount=total_amount,
                 )
 
         customer, tx, total_receivable = record_credit_entry(
             customer_name=customer_name,
-            items=extraction.items,
+            items=resolved_items,
             total_amount=total_amount,
             transcript=extraction.transcript,
             language=lang,
@@ -466,7 +468,7 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
             tts_locale=locale,
             intent="add_credit",
             customer_name=customer.name,
-            items=extraction.items if extraction.items else [],
+            items=resolved_items,
             total_amount=tx.total_amount,
             spoken_reply=reply,
             customer=customer,
