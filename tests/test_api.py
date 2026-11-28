@@ -589,6 +589,30 @@ def test_recovery_endpoint_and_chase_today_ui(client: TestClient) -> None:
     assert "state.recoveryCursor += 1" in js
 
 
+def test_mobile_bottom_nav_hash_routes_and_accessibility_intact(client: TestClient) -> None:
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+
+    # Skip link, live regions, focus-visible, reduced motion, and forced-colors preserved
+    assert 'class="skip-link visually-hidden"' in html
+    assert 'id="live-polite"' in html and 'aria-live="polite"' in html
+    assert 'id="live-assertive"' in html and 'aria-live="assertive"' in html
+    assert ":focus-visible" in css
+    assert "prefers-reduced-motion" in css
+    assert "forced-colors: active" in css
+
+    # Bottom nav with ASCII hash routes (#home, #khata, #reports, #settings) & central mobile mic
+    assert 'id="primary-nav"' in html
+    for route in ("#home", "#khata", "#reports", "#settings"):
+        assert f'href="{route}"' in html
+    assert 'id="mobile-center-mic-btn"' in html
+    assert 'id="settings-section"' in html
+    assert "aria-current" in css and "aria-current" in js
+    assert ".innerHTML" not in js
+
+
+
 
 
 

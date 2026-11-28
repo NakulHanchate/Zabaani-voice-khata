@@ -52,6 +52,7 @@ const state = {
   recoveryCursor: 0,
   lastRecoveryPayload: null,
   remindedIds: new Set(),
+  currentRoute: 'home',
 };
 
 const els = {
@@ -75,9 +76,17 @@ const els = {
   muteTtsLabel: document.getElementById('mute-tts-label'),
   micShell: document.querySelector('.mic-shell'),
   micButton: document.getElementById('mic-button'),
+  mobileCenterMicBtn: document.getElementById('mobile-center-mic-btn'),
+  mobileCenterMicLabel: document.getElementById('mobile-center-mic-label'),
   micIconIdle: document.getElementById('mic-icon-idle'),
   micIconStop: document.getElementById('mic-icon-stop'),
   micButtonLabel: document.getElementById('mic-button-label'),
+  voiceSection: document.getElementById('voice-section'),
+  settingsSection: document.getElementById('settings-section'),
+  settingsKeyBtn: document.getElementById('settings-key-btn'),
+  settingsTtsBtn: document.getElementById('settings-tts-btn'),
+  settingsShopInfo: document.getElementById('settings-shop-info'),
+  navLinks: Array.from(document.querySelectorAll('#primary-nav .nav-link')),
   recordingTelemetry: document.getElementById('recording-telemetry'),
   recordingTimer: document.getElementById('recording-timer'),
   waveformBars: Array.from(document.querySelectorAll('#waveform .wave-bar')),
@@ -283,6 +292,9 @@ function toggleTtsMute() {
   els.muteTtsBtn.setAttribute('aria-pressed', String(state.ttsMuted));
   els.muteTtsIcon.textContent = state.ttsMuted ? '🔇' : '🔊';
   els.muteTtsLabel.textContent = state.ttsMuted ? 'Voice Reply Muted' : 'Voice Reply On';
+  if (els.settingsTtsBtn) {
+    els.settingsTtsBtn.textContent = state.ttsMuted ? 'Voice Reply: Muted (Turn On)' : 'Voice Reply: On (Mute)';
+  }
   if (state.ttsMuted && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
@@ -307,12 +319,23 @@ function setRecordingUI(active) {
   els.micIconStop.hidden = !active;
   els.micButtonLabel.textContent = active ? 'Tap to Stop' : 'Tap to Speak';
   els.recordingTelemetry.hidden = !active;
+  if (els.mobileCenterMicBtn) {
+    els.mobileCenterMicBtn.classList.toggle('is-recording', active);
+    els.mobileCenterMicBtn.setAttribute('aria-pressed', String(active));
+    els.mobileCenterMicBtn.setAttribute('aria-label', active ? 'Stop recording' : 'Tap to Speak');
+    if (els.mobileCenterMicLabel) {
+      els.mobileCenterMicLabel.textContent = active ? 'Stop recording' : 'Tap to Speak';
+    }
+  }
 }
 
 function setProcessingUI(active) {
   state.isProcessing = active;
   els.processingIndicator.hidden = !active;
   els.micButton.disabled = active;
+  if (els.mobileCenterMicBtn) {
+    els.mobileCenterMicBtn.disabled = active;
+  }
   for (const btn of els.exampleButtons) {
     btn.disabled = active;
   }
@@ -1242,6 +1265,9 @@ async function refreshApiStatus() {
     const status = await fetchJson('/api/status', {}, 6_000);
     if (status.shop_upi_id) state.shopUpiId = status.shop_upi_id;
     if (status.shop_name) state.shopName = status.shop_name;
+    if (els.settingsShopInfo) {
+      els.settingsShopInfo.textContent = `${state.shopName} · ${state.shopUpiId}`;
+    }
     updateApiStatusUI(status.api_key_configured);
     return status.api_key_configured;
   } catch {
@@ -1250,7 +1276,49 @@ async function refreshApiStatus() {
   }
 }
 
+const VALID_ROUTES = new Set(['home', 'khata', 'reports', 'settings']);
+
+function resolveRouteFromHash() {
+  const raw = (window.location.hash || '#home').replace(/^#/, '').toLowerCase();
+  return VALID_ROUTES.has(raw) ? raw : 'home';
+}
+
+function applyHashRoute(announceChange = false) {
+  const route = resolveRouteFromHash();
+  state.currentRoute = route;
+
+  for (const link of els.navLinks) {
+    if (link.dataset.route === route) {
+      link.setAttribute('aria-current', 'page');
+    } else {
+      link.removeAttribute('aria-current');
+    }
+  }
+
+  const showHome = route === 'home';
+  if (els.voiceSection) els.voiceSection.hidden = !showHome;
+  if (els.resultSection) {
+    const hasResult = Boolean(state.lastResultPayload);
+    els.resultSection.hidden = !(showHome && hasResult);
+  }
+  if (els.ledgerSection) els.ledgerSection.hidden = !(showHome || route === 'khata');
+  if (els.recoverySection) els.recoverySection.hidden = !(showHome || route === 'reports');
+  if (els.settingsSection) els.settingsSection.hidden = route !== 'settings';
+
+  if (announceChange) {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const labels = {
+      home: 'Home view',
+      khata: 'Customer Khata view',
+      reports: 'Reports view',
+      settings: 'Settings view',
+    };
+    announce(`Switched to ${labels[route] || 'Home view'}`);
+  }
+}
+
 async function initApp() {
+  applyHashRoute(false);
   await refreshApiStatus();
   await Promise.all([loadLedger(''), loadRecovery()]);
 }
@@ -1432,6 +1500,27 @@ els.resultEditForm.addEventListener('submit', (event) => {
 // Event listeners
 els.dismissFeedbackBtn.addEventListener('click', hideFeedback);
 els.muteTtsBtn.addEventListener('click', toggleTtsMute);
+if (els.settingsKeyBtn) {
+  els.settingsKeyBtn.addEventListener('click', openApiKeyDialog);
+}
+if (els.settingsTtsBtn) {
+  els.settingsTtsBtn.addEventListener('click', toggleTtsMute);
+}
+if (els.mobileCenterMicBtn) {
+  els.mobileCenterMicBtn.addEventListener('click', () => {
+    if (state.isProcessing) return;
+    unlockSpeechSynthesis();
+    if (state.currentRoute !== 'home') {
+      window.location.hash = '#home';
+    }
+    if (state.isRecording) {
+      stopRecording();
+    } else {
+      void startRecording();
+    }
+  });
+}
+window.addEventListener('hashchange', () => applyHashRoute(true));
 
 els.replayReplyBtn.addEventListener('click', () => {
   if (!state.lastReplyText) return;

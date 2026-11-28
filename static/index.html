@@ -18,8 +18,8 @@
 
   <!-- Top App Bar -->
   <header class="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-300 shadow-xs">
-    <div class="max-w-3xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-2.5">
+    <div class="max-w-3xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      <div class="flex items-center gap-2 min-w-0">
         <div class="w-10 h-10 rounded-xl bg-[#C2410C] text-white flex items-center justify-center shadow-xs" aria-hidden="true">
           <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
@@ -92,7 +92,7 @@
     </div>
 
     <!-- Hero Voice Capture Section -->
-    <section aria-labelledby="voice-heading" class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 sm:p-7 text-center space-y-5">
+    <section id="voice-section" aria-labelledby="voice-heading" class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 sm:p-7 text-center space-y-5">
       <div class="flex items-center justify-between gap-2">
         <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs font-bold text-[#9A3412]">
           <span aria-hidden="true">🎙️</span>
@@ -463,14 +463,89 @@
         All customer accounts are settled. Nobody to chase right now.
       </p>
     </section>
+
+    <!-- Settings Panel Section (#settings) -->
+    <section id="settings-section" aria-labelledby="settings-heading" hidden class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 space-y-4">
+      <div>
+        <h2 id="settings-heading" class="text-xl font-extrabold text-zinc-900">Shop &amp; App Settings</h2>
+        <p class="text-xs font-medium text-zinc-600">Manage Gemini voice key, spoken reply settings, and shop details.</p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-600">Gemini API Key</p>
+          <p class="text-xs text-zinc-700">Connect your Google AI Studio key for live voice recognition (stored in browser session only).</p>
+          <button
+            type="button"
+            id="settings-key-btn"
+            class="min-h-[44px] px-4 py-2 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white text-xs font-extrabold"
+          >
+            Configure API Key
+          </button>
+        </div>
+
+        <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-600">Spoken Confirmations</p>
+          <p class="text-xs text-zinc-700">Toggle browser speech synthesis replies after each khata entry.</p>
+          <button
+            type="button"
+            id="settings-tts-btn"
+            class="min-h-[44px] px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold"
+          >
+            Toggle Voice Reply
+          </button>
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-1">
+        <p class="text-xs font-bold uppercase tracking-wider text-zinc-600">Shop Details</p>
+        <p id="settings-shop-info" class="text-sm font-bold text-zinc-900">Sharma Kirana Store · zabaani.shop@upi</p>
+      </div>
+    </section>
   </main>
 
-  <footer class="border-t border-stone-300 bg-white mt-8">
+  <footer class="border-t border-stone-300 bg-white mt-8 pb-20 md:pb-4">
     <div class="max-w-3xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600">
       <span><strong>Zabaani</strong> · Voice-First Digital Khata for Small Businesses</span>
       <span>Powered by Gemini 2.5 Flash &amp; SQLite</span>
     </div>
   </footer>
+
+  <!-- Mobile Bottom Navigation with Central Mic & Responsive Section Links -->
+  <nav id="primary-nav" aria-label="Main navigation" class="bottom-nav">
+    <div class="bottom-nav-inner">
+      <a href="#home" class="nav-link" data-route="home" aria-current="page">
+        <span aria-hidden="true" class="text-base leading-none">🏠</span>
+        <span>Home</span>
+      </a>
+      <a href="#khata" class="nav-link" data-route="khata">
+        <span aria-hidden="true" class="text-base leading-none">📒</span>
+        <span>Khata</span>
+      </a>
+      <button
+        type="button"
+        id="mobile-center-mic-btn"
+        aria-pressed="false"
+        aria-label="Tap to Speak"
+        class="mobile-center-mic md:hidden"
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24" class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" x2="12" y1="19" y2="22"/>
+        </svg>
+        <span class="visually-hidden" id="mobile-center-mic-label">Tap to Speak</span>
+      </button>
+      <a href="#reports" class="nav-link" data-route="reports">
+        <span aria-hidden="true" class="text-base leading-none">📊</span>
+        <span>Reports</span>
+      </a>
+      <a href="#settings" class="nav-link" data-route="settings">
+        <span aria-hidden="true" class="text-base leading-none">⚙️</span>
+        <span>Settings</span>
+      </a>
+    </div>
+  </nav>
 
   <!-- Native Modal Dialog for Configuring Gemini API Key -->
   <dialog id="api-key-dialog" closedby="any" aria-labelledby="api-key-dialog-title" class="rounded-3xl bg-white border border-stone-300 shadow-2xl p-0 max-w-md w-[calc(100%-2rem)] text-zinc-900 m-auto">
