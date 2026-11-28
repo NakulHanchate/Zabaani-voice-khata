@@ -11,29 +11,39 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from google.genai import errors as genai_errors
 
-from app.config import MAX_AUDIO_BYTES, get_gemini_model, is_api_key_configured
+from app.config import (
+    MAX_AUDIO_BYTES,
+    get_gemini_model,
+    get_shop_name,
+    get_shop_upi_id,
+    is_api_key_configured,
+)
 from app.db import (
     clean_display_name,
     delete_customer,
     delete_transaction,
     find_customer_by_name,
     get_customer_by_id,
+    get_daily_summary,
     get_ledger_summary,
     get_total_receivable,
     init_db,
     record_credit_entry,
     record_payment_entry,
+    update_transaction_amount,
 )
 from app.gemini_service import extract_from_audio, extract_from_text
 from app.models import (
     CustomerLedgerOut,
+    DailySummaryOut,
     LedgerSummaryOut,
     StatusOut,
     TextVoiceRequest,
+    TransactionAmountUpdate,
     VoiceExtraction,
     VoiceProcessResponse,
 )
-from app.whatsapp import build_whatsapp_bill_url, format_inr
+from app.whatsapp import build_upi_payment_url, build_whatsapp_bill_url, format_inr
 
 logger = logging.getLogger("zabaani")
 
@@ -123,11 +133,55 @@ def _key_not_set_response() -> VoiceProcessResponse:
     )
 
 
+def _format_daily_summary_reply(summary: DailySummaryOut, detected_language: str) -> str:
+    """Build a concise spoken summary of today's udhaar, payments, and pending balance."""
+    credit_str = format_inr(summary.total_credit_today)
+    paid_str = format_inr(summary.total_paid_today)
+    rec_str = format_inr(summary.total_receivable)
+
+    if detected_language == "en":
+        return (
+            f"Today's summary: {credit_str} credit given, {paid_str} payments received. "
+            f"Total pending receivables: {rec_str}."
+        )
+    if detected_language == "kn":
+        return (
+            f"Ivattina hisab: {credit_str} udri, {paid_str} jama aagide. "
+            f"Ottu baki: {rec_str} ide."
+        )
+    return (
+        f"Aaj ka hisaab: {credit_str} udhaar likha gaya aur {paid_str} jama hua. "
+        f"Kul baaki udhaar {rec_str} hai."
+    )
+
+
 def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
     """Execute the extracted khata intent against SQLite and build the API response."""
     lang = extraction.detected_language
     locale = extraction.tts_locale
     customer_name = clean_display_name(extraction.customer_name)
+    shop_upi_id = get_shop_upi_id()
+    shop_name = get_shop_name()
+
+    if extraction.intent == "daily_summary":
+        summary = get_daily_summary()
+        reply = _format_daily_summary_reply(summary, lang)
+        return VoiceProcessResponse(
+            ok=True,
+            status="success",
+            message=reply,
+            api_key_configured=True,
+            transcript=extraction.transcript,
+            detected_language=lang,
+            tts_locale=locale,
+            intent="daily_summary",
+            total_amount=summary.total_receivable,
+            spoken_reply=reply,
+            shop_upi_id=shop_upi_id,
+            shop_name=shop_name,
+            daily_summary=summary,
+            total_receivable=summary.total_receivable,
+        )
 
     if extraction.intent == "unknown" or not customer_name:
         fallback = extraction.spoken_reply.strip() or (
@@ -183,6 +237,7 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
             balance=customer.balance,
             transactions=customer.transactions,
         )
+        upi_url = build_upi_payment_url(customer.balance)
         return VoiceProcessResponse(
             ok=True,
             status="success",
@@ -197,6 +252,9 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
             spoken_reply=reply,
             customer=customer,
             whatsapp_url=whatsapp_url,
+            upi_url=upi_url,
+            shop_upi_id=shop_upi_id,
+            shop_name=shop_name,
             total_receivable=get_total_receivable(),
         )
 
@@ -239,6 +297,7 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
             transactions=customer.transactions,
             latest_tx=tx,
         )
+        upi_url = build_upi_payment_url(customer.balance)
         return VoiceProcessResponse(
             ok=True,
             status="success",
@@ -255,6 +314,9 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
             customer=customer,
             transaction=tx,
             whatsapp_url=whatsapp_url,
+            upi_url=upi_url,
+            shop_upi_id=shop_upi_id,
+            shop_name=shop_name,
             total_receivable=total_receivable,
         )
 
@@ -293,6 +355,7 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
             transactions=customer.transactions,
             latest_tx=tx,
         )
+        upi_url = build_upi_payment_url(customer.balance)
         return VoiceProcessResponse(
             ok=True,
             status="success",
@@ -308,6 +371,9 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
             customer=customer,
             transaction=tx,
             whatsapp_url=whatsapp_url,
+            upi_url=upi_url,
+            shop_upi_id=shop_upi_id,
+            shop_name=shop_name,
             total_receivable=total_receivable,
         )
 
@@ -363,13 +429,21 @@ async def health_check(
 async def get_status(
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> StatusOut:
-    """Return Gemini API key readiness status for the UI top bar."""
+    """Return Gemini API key readiness status and shop UPI details for the UI."""
     configured = is_api_key_configured(x_gemini_api_key)
     return StatusOut(
         status="ready" if configured else "key not set",
         api_key_configured=configured,
         model=get_gemini_model(),
+        shop_upi_id=get_shop_upi_id(),
+        shop_name=get_shop_name(),
     )
+
+
+@app.get("/api/summary/today", response_model=DailySummaryOut)
+async def today_summary() -> DailySummaryOut:
+    """Return today's aggregate credit, payments, and total receivables."""
+    return get_daily_summary()
 
 
 @app.get("/api/ledger", response_model=LedgerSummaryOut)
@@ -385,6 +459,33 @@ async def get_customer(customer_id: int) -> CustomerLedgerOut:
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     return customer
+
+
+@app.patch("/api/transactions/{transaction_id}")
+async def edit_transaction_amount(
+    transaction_id: int,
+    payload: TransactionAmountUpdate,
+) -> dict[str, object]:
+    """Update a transaction amount inline to fix a misheard figure."""
+    try:
+        customer, tx, total_receivable = update_transaction_amount(
+            transaction_id=transaction_id,
+            new_amount=payload.total_amount,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "transaction": tx,
+        "customer": customer,
+        "total_receivable": total_receivable,
+        "whatsapp_url": customer.whatsapp_url,
+        "upi_url": customer.upi_url,
+        "shop_upi_id": get_shop_upi_id(),
+        "shop_name": get_shop_name(),
+    }
 
 
 @app.delete("/api/transactions/{transaction_id}")

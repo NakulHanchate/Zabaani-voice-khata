@@ -1,5 +1,7 @@
 /* Zabaani modular client logic: MediaRecorder, Gemini voice API, speechSynthesis TTS, and safe DOM rendering. */
 
+import { createQrSvgElement } from '/static/qr.js';
+
 const inrFormatter = new Intl.NumberFormat('en-IN', {
   style: 'currency',
   currency: 'INR',
@@ -19,12 +21,18 @@ const SESSION_KEY_STORAGE = 'zabaani_gemini_api_key';
 const state = {
   apiKeyConfigured: false,
   serverHasEnvKey: false,
+  shopUpiId: 'zabaani.shop@upi',
+  shopName: 'Sharma Kirana Store',
   isRecording: false,
   isProcessing: false,
   ttsMuted: false,
   lastReplyText: '',
   lastTtsLocale: 'hi-IN',
   lastTransactionId: null,
+  lastResultPayload: null,
+  activeUpiUrl: '',
+  copyStatusTimerId: null,
+  lastCopyMessage: '',
   searchQuery: '',
   mediaRecorder: null,
   mediaStream: null,
@@ -75,14 +83,34 @@ const els = {
   resultHeading: document.getElementById('result-heading'),
   resultAmountLabel: document.getElementById('result-amount-label'),
   resultAmount: document.getElementById('result-amount'),
+  resultEditAmountBtn: document.getElementById('result-edit-amount-btn'),
+  resultEditForm: document.getElementById('result-edit-form'),
+  resultEditAmountInput: document.getElementById('result-edit-amount-input'),
+  resultEditCancelBtn: document.getElementById('result-edit-cancel-btn'),
   resultTranscript: document.getElementById('result-transcript'),
+  resultNoiseTip: document.getElementById('result-noise-tip'),
+  resultDailySummaryContainer: document.getElementById('result-daily-summary-container'),
+  dailyCreditToday: document.getElementById('daily-credit-today'),
+  dailyPaidToday: document.getElementById('daily-paid-today'),
+  dailyReceivable: document.getElementById('daily-receivable'),
   resultItemsContainer: document.getElementById('result-items-container'),
   resultItemsBody: document.getElementById('result-items-body'),
   resultReply: document.getElementById('result-reply'),
   speakingBadge: document.getElementById('speaking-badge'),
   replayReplyBtn: document.getElementById('replay-reply-btn'),
   resultWhatsappLink: document.getElementById('result-whatsapp-link'),
+  resultUpiQrBtn: document.getElementById('result-upi-qr-btn'),
   resultUndoBtn: document.getElementById('result-undo-btn'),
+  upiQrDialog: document.getElementById('upi-qr-dialog'),
+  closeUpiDialogX: document.getElementById('close-upi-dialog-x'),
+  upiQrShopName: document.getElementById('upi-qr-shop-name'),
+  upiQrCustomer: document.getElementById('upi-qr-customer'),
+  upiQrAmount: document.getElementById('upi-qr-amount'),
+  upiQrSvgContainer: document.getElementById('upi-qr-svg-container'),
+  upiQrVpa: document.getElementById('upi-qr-vpa'),
+  upiQrDeepLink: document.getElementById('upi-qr-deep-link'),
+  copyUpiLinkBtn: document.getElementById('copy-upi-link-btn'),
+  copyUpiStatus: document.getElementById('copy-upi-status'),
   ledgerSection: document.getElementById('ledger-section'),
   ledgerCountSummary: document.getElementById('ledger-count-summary'),
   toggleAllBtn: document.getElementById('toggle-all-btn'),
@@ -503,7 +531,12 @@ async function handleVoiceResponse(payload) {
 }
 
 function renderResultCard(payload) {
+  state.lastResultPayload = payload;
   els.resultSection.hidden = false;
+  els.resultEditForm.hidden = true;
+
+  if (payload.shop_upi_id) state.shopUpiId = payload.shop_upi_id;
+  if (payload.shop_name) state.shopName = payload.shop_name;
 
   const badgeMeta = {
     add_credit: {
@@ -521,6 +554,11 @@ function renderResultCard(payload) {
       classes: 'bg-sky-50 border-sky-300 text-sky-900',
       amountLabel: 'Current Balance',
     },
+    daily_summary: {
+      label: '📊 Daily Summary',
+      classes: 'bg-amber-50 border-amber-300 text-amber-900',
+      amountLabel: 'Total Pending',
+    },
     unknown: {
       label: '! Needs Clarification',
       classes: 'bg-amber-50 border-amber-300 text-amber-900',
@@ -535,11 +573,26 @@ function renderResultCard(payload) {
   els.resultIntentBadge.textContent = badgeMeta.label;
   els.resultIntentBadge.className = `inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold border ${badgeMeta.classes}`;
   els.resultLangBadge.textContent = payload.detected_language ? `Detected: ${payload.detected_language.toUpperCase()}` : '';
-  els.resultHeading.textContent = payload.customer_name ? `${payload.customer_name}'s Khata` : 'Voice Entry';
+  els.resultHeading.textContent =
+    payload.intent === 'daily_summary'
+      ? "Today's Shop Hisaab"
+      : payload.customer_name
+        ? `${payload.customer_name}'s Khata`
+        : 'Voice Entry';
   els.resultAmountLabel.textContent = badgeMeta.amountLabel;
   els.resultAmount.textContent = formatInr(payload.total_amount);
   els.resultTranscript.textContent = payload.transcript ? `“${payload.transcript}”` : '—';
+  els.resultNoiseTip.hidden = payload.status !== 'needs_clarification';
   els.resultReply.textContent = payload.spoken_reply || payload.message || '';
+
+  if (payload.daily_summary) {
+    els.dailyCreditToday.textContent = formatInr(payload.daily_summary.total_credit_today);
+    els.dailyPaidToday.textContent = formatInr(payload.daily_summary.total_paid_today);
+    els.dailyReceivable.textContent = formatInr(payload.daily_summary.total_receivable);
+    els.resultDailySummaryContainer.hidden = false;
+  } else {
+    els.resultDailySummaryContainer.hidden = true;
+  }
 
   // Render itemized breakdown safely via DOM nodes (zero innerHTML sinks)
   if (Array.isArray(payload.items) && payload.items.length > 0) {
@@ -574,12 +627,20 @@ function renderResultCard(payload) {
     els.resultWhatsappLink.hidden = true;
   }
 
+  if (payload.upi_url) {
+    els.resultUpiQrBtn.hidden = false;
+  } else {
+    els.resultUpiQrBtn.hidden = true;
+  }
+
   if (payload.transaction?.id) {
     state.lastTransactionId = payload.transaction.id;
     els.resultUndoBtn.hidden = false;
+    els.resultEditAmountBtn.hidden = false;
   } else {
     state.lastTransactionId = null;
     els.resultUndoBtn.hidden = true;
+    els.resultEditAmountBtn.hidden = true;
   }
 }
 
@@ -710,6 +771,9 @@ function buildCustomerCard(customer, openCustomerId) {
   statsText.className = 'text-xs font-semibold text-zinc-700 tabular-nums';
   statsText.textContent = `Total Credit: ${formatInr(customer.total_credit)} · Paid: ${formatInr(customer.total_paid)}`;
 
+  const actionButtons = document.createElement('div');
+  actionButtons.className = 'flex flex-wrap items-center gap-2';
+
   const waLink = document.createElement('a');
   waLink.href = customer.whatsapp_url;
   waLink.target = '_blank';
@@ -717,8 +781,28 @@ function buildCustomerCard(customer, openCustomerId) {
   waLink.className =
     'min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-bold shadow-xs';
   waLink.textContent = `💬 WhatsApp Bill (${customer.name})`;
+  actionButtons.appendChild(waLink);
 
-  actionBar.append(statsText, waLink);
+  if (customer.upi_url) {
+    const qrBtn = document.createElement('button');
+    qrBtn.type = 'button';
+    qrBtn.className =
+      'min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#C2410C] bg-orange-50 hover:bg-orange-100 text-[#9A3412] text-xs font-extrabold';
+    qrBtn.textContent = '📱 Show UPI QR';
+    qrBtn.setAttribute('aria-label', `Show UPI QR code for ${customer.name} (${formatInr(customer.balance)})`);
+    qrBtn.addEventListener('click', () => {
+      openUpiQrDialog({
+        upiUrl: customer.upi_url,
+        customerName: customer.name,
+        amount: customer.balance,
+        shopName: state.shopName,
+        shopUpiId: state.shopUpiId,
+      });
+    });
+    actionButtons.appendChild(qrBtn);
+  }
+
+  actionBar.append(statsText, actionButtons);
   body.appendChild(actionBar);
 
   if (Array.isArray(customer.transactions) && customer.transactions.length > 0) {
@@ -781,18 +865,119 @@ async function undoTransaction(transactionId) {
     if (state.lastTransactionId === transactionId) {
       state.lastTransactionId = null;
       els.resultUndoBtn.hidden = true;
-      els.resultReply.textContent = 'Entry undone and removed from ledger.';
+      els.resultEditAmountBtn.hidden = true;
+      els.resultEditForm.hidden = true;
+      els.resultUpiQrBtn.hidden = true;
+      if (res.customer?.whatsapp_url) {
+        els.resultWhatsappLink.href = res.customer.whatsapp_url;
+      } else {
+        els.resultWhatsappLink.hidden = true;
+      }
+      els.resultReply.textContent = res.customer
+        ? `Entry undone. ${res.customer.name}'s balance reverted to ${formatInr(res.customer.balance)}.`
+        : 'Entry undone and removed from ledger.';
     }
-    announce('Transaction removed and balance recalculated.');
+    announce('Transaction removed and balance reverted.');
     await loadLedger(state.searchQuery, res.customer?.id ?? null);
   } catch (err) {
     showFeedback(err.message || 'Could not undo entry.');
   }
 }
 
+async function saveEditedAmount(transactionId, newAmount) {
+  try {
+    const res = await fetchJson(
+      `/api/transactions/${transactionId}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ total_amount: newAmount }),
+      },
+      8_000,
+    );
+    updateTotalReceivable(res.total_receivable);
+    els.resultEditForm.hidden = true;
+    els.resultAmount.textContent = formatInr(res.transaction.total_amount);
+
+    if (state.lastResultPayload) {
+      state.lastResultPayload = {
+        ...state.lastResultPayload,
+        total_amount: res.transaction.total_amount,
+        customer: res.customer,
+        transaction: res.transaction,
+        whatsapp_url: res.whatsapp_url || '',
+        upi_url: res.upi_url || '',
+        total_receivable: res.total_receivable,
+      };
+    }
+
+    if (res.whatsapp_url) {
+      els.resultWhatsappLink.href = res.whatsapp_url;
+      els.resultWhatsappLink.hidden = false;
+    }
+    els.resultUpiQrBtn.hidden = !res.upi_url;
+
+    const updatedReply = `Amount updated to ${formatInr(res.transaction.total_amount)}. ${res.customer.name}'s balance: ${formatInr(res.customer.balance)}.`;
+    els.resultReply.textContent = updatedReply;
+    speakText(updatedReply, state.lastTtsLocale);
+    announce(updatedReply);
+    await loadLedger(state.searchQuery, res.customer?.id ?? null);
+  } catch (err) {
+    showFeedback(err.message || 'Could not update amount.');
+  }
+}
+
+function openUpiQrDialog({ upiUrl, customerName, amount, shopName, shopUpiId }) {
+  if (!upiUrl) return;
+  state.activeUpiUrl = upiUrl;
+  els.upiQrShopName.textContent = shopName || state.shopName;
+  els.upiQrCustomer.textContent = customerName ? `Payment from ${customerName}` : 'Pending Balance';
+  els.upiQrAmount.textContent = formatInr(amount);
+  els.upiQrVpa.textContent = shopUpiId || state.shopUpiId;
+  els.upiQrDeepLink.href = upiUrl;
+
+  const svg = createQrSvgElement(upiUrl, `UPI QR code for ${customerName || 'customer'} ${formatInr(amount)}`);
+  els.upiQrSvgContainer.replaceChildren(svg);
+
+  clearTimeout(state.copyStatusTimerId);
+  els.copyUpiStatus.classList.remove('is-visible');
+  els.copyUpiStatus.textContent = '';
+
+  els.upiQrDialog.showModal();
+}
+
+function showCopyFeedback(ok) {
+  clearTimeout(state.copyStatusTimerId);
+  let msg = ok ? 'Copied' : 'Copy failed';
+  if (msg === state.lastCopyMessage) msg += '\u00A0';
+  state.lastCopyMessage = msg;
+
+  els.copyUpiStatus.textContent = '';
+  els.copyUpiStatus.classList.add('is-visible');
+  requestAnimationFrame(() => {
+    els.copyUpiStatus.textContent = msg;
+  });
+  state.copyStatusTimerId = window.setTimeout(() => {
+    els.copyUpiStatus.classList.remove('is-visible');
+    els.copyUpiStatus.textContent = '';
+  }, 2200);
+}
+
+async function copyActiveUpiLink() {
+  if (!state.activeUpiUrl) return;
+  try {
+    await navigator.clipboard.writeText(state.activeUpiUrl);
+    showCopyFeedback(true);
+  } catch {
+    showCopyFeedback(false);
+  }
+}
+
 async function refreshApiStatus() {
   try {
     const status = await fetchJson('/api/status', {}, 6_000);
+    if (status.shop_upi_id) state.shopUpiId = status.shop_upi_id;
+    if (status.shop_name) state.shopName = status.shop_name;
     updateApiStatusUI(status.api_key_configured);
     return status.api_key_configured;
   } catch {
@@ -880,8 +1065,9 @@ els.apiKeyDialog.addEventListener('close', () => {
 });
 
 // Fallback light-dismiss for browsers without <dialog closedby="any"> (e.g. Safari)
-if (!('closedBy' in HTMLDialogElement.prototype)) {
-  const isOutsideDialog = (event, dialog) => {
+function enableDialogLightDismissFallback(dialog) {
+  if ('closedBy' in HTMLDialogElement.prototype) return;
+  const isOutsideDialog = (event) => {
     const rect = dialog.getBoundingClientRect();
     return (
       event.clientX < rect.left ||
@@ -891,16 +1077,77 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
     );
   };
   let pressedOutside = false;
-  els.apiKeyDialog.addEventListener('pointerdown', (event) => {
-    pressedOutside = isOutsideDialog(event, els.apiKeyDialog);
+  dialog.addEventListener('pointerdown', (event) => {
+    pressedOutside = isOutsideDialog(event);
   });
-  els.apiKeyDialog.addEventListener('pointerup', (event) => {
-    if (pressedOutside && isOutsideDialog(event, els.apiKeyDialog)) {
-      els.apiKeyDialog.close('cancel');
+  dialog.addEventListener('pointerup', (event) => {
+    if (pressedOutside && isOutsideDialog(event)) {
+      dialog.close('cancel');
     }
     pressedOutside = false;
   });
 }
+
+enableDialogLightDismissFallback(els.apiKeyDialog);
+enableDialogLightDismissFallback(els.upiQrDialog);
+
+els.closeUpiDialogX.addEventListener('click', () => {
+  els.upiQrDialog.close('cancel');
+});
+
+els.upiQrDialog.addEventListener('close', () => {
+  els.upiQrDialog.returnValue = '';
+});
+
+els.copyUpiLinkBtn.addEventListener('click', () => {
+  void copyActiveUpiLink();
+});
+
+els.resultUpiQrBtn.addEventListener('click', () => {
+  const payload = state.lastResultPayload;
+  if (!payload?.upi_url) return;
+  openUpiQrDialog({
+    upiUrl: payload.upi_url,
+    customerName: payload.customer_name || payload.customer?.name || '',
+    amount: payload.customer?.balance ?? payload.total_amount,
+    shopName: payload.shop_name || state.shopName,
+    shopUpiId: payload.shop_upi_id || state.shopUpiId,
+  });
+});
+
+els.resultEditAmountBtn.addEventListener('click', () => {
+  if (state.lastTransactionId === null) return;
+  const currentAmt = state.lastResultPayload?.transaction?.total_amount ?? state.lastResultPayload?.total_amount ?? '';
+  els.resultEditAmountInput.value = currentAmt ? String(currentAmt) : '';
+  els.resultEditForm.hidden = false;
+  els.resultEditAmountInput.focus();
+  els.resultEditAmountInput.select();
+});
+
+els.resultEditCancelBtn.addEventListener('click', () => {
+  els.resultEditForm.hidden = true;
+  els.resultEditAmountBtn.focus();
+});
+
+els.resultEditAmountInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    if (event.isComposing || event.keyCode === 229) return;
+    els.resultEditForm.requestSubmit();
+  }
+});
+
+els.resultEditForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (state.lastTransactionId === null) return;
+  const value = Number(els.resultEditAmountInput.value);
+  if (!Number.isFinite(value) || value <= 0) {
+    showFeedback('Please enter an amount greater than ₹0.');
+    els.resultEditAmountInput.focus();
+    return;
+  }
+  void saveEditedAmount(state.lastTransactionId, value);
+});
 
 // Event listeners
 els.dismissFeedbackBtn.addEventListener('click', hideFeedback);

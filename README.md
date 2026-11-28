@@ -10,10 +10,11 @@ Indian kirana shopkeepers, street vendors, and small merchants often manage cust
 ## Features
 
 - **Single-Tap / Hold Voice Flow:** Browser `MediaRecorder` captures WebM/OGG/MP4 audio with live timer and audio-reactive waveform bars.
-- **Direct Audio Understanding via Gemini 2.5 Flash:** Uses the official `google-genai` SDK (`gemini-2.5-flash`) with Pydantic `response_schema` to transcribe Indian accents/code-mixing and extract `intent` (`add_credit`, `record_payment`, `check_balance`), `customer_name`, itemized goods (`name`, `quantity`, `price`), `total_amount`, and a natural `spoken_reply` in the speaker's language.
-- **SQLite Digital Khata & Running Balances:** Persists customers, transactions, and line items in SQLite, recalculating customer balances and total receivables cleanly on every credit, payment, or undo/delete.
+- **Direct Audio Understanding via Gemini 2.5 Flash:** Uses the official `google-genai` SDK (`gemini-2.5-flash`) with Pydantic `response_schema` to transcribe Indian accents/code-mixing and extract `intent` (`add_credit`, `record_payment`, `check_balance`, `daily_summary`), `customer_name`, itemized goods (`name`, `quantity`, `price`), `total_amount`, and a natural `spoken_reply` in the speaker's language.
+- **SQLite Digital Khata & Running Balances:** Persists customers, transactions, and line items in SQLite, recalculating customer balances and total receivables cleanly on every credit, payment, inline amount edit, or undo/delete.
 - **Spoken Audio Confirmation:** Plays back confirmation via browser `speechSynthesis` (`hi-IN`, `kn-IN`, `en-IN` voice selection) with a mute toggle and replay button.
-- **One-Tap WhatsApp Bill / Reminder:** Generates pre-filled `https://wa.me/?text=...` links containing itemized entries and remaining balance (`Kul Baaki`).
+- **One-Tap WhatsApp Bill & UPI QR Modal:** Generates pre-filled `https://wa.me/?text=...` links containing itemized entries, remaining balance (`Kul Baaki`), and a `upi://pay?...` payment link—plus a zero-dependency client-side SVG **Show UPI QR** modal (`SHOP_UPI_ID` / `SHOP_NAME` configurable in `.env`, defaulting to `zabaani.shop@upi` / `Sharma Kirana Store`).
+- **Noisy-Shop Recovery:** Always displays the raw transcript alongside parsed fields with one-tap **Undo** and inline **Edit Amount** to fix any misheard number instantly.
 - **Keyless Startup & Pre-Seeded Demo Ledger:** Boots cleanly without `.env` or `GEMINI_API_KEY`, pre-seeding 3 sample customer accounts (**Ramesh**, **Priya**, **Suresh**) and showing a clear `"key not set"` status banner if voice processing is attempted without a key.
 
 ---
@@ -128,6 +129,7 @@ Zabaani/
 ├── static/
 │   ├── index.html         # Semantic HTML5 single-page app
 │   ├── styles.css         # High-contrast styles, reduced-motion animations, disclosure UI
+│   ├── qr.js              # Zero-dependency client-side UPI QR SVG generator
 │   └── app.js             # MediaRecorder, waveform, speechSynthesis, safe DOM updates
 ├── tests/
 │   ├── conftest.py        # Isolated temp SQLite fixture

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import unquote
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.db import (
@@ -13,6 +14,7 @@ from app.db import (
     record_payment_entry,
 )
 from app.models import ExtractedItem
+from app.whatsapp import build_upi_payment_url, build_whatsapp_bill_url
 
 
 def test_first_boot_seeding_and_idempotency(client: TestClient) -> None:
@@ -91,3 +93,24 @@ def test_ledger_search_and_customer_detail_and_delete(client: TestClient) -> Non
 
     missing = client.delete("/api/transactions/999999")
     assert missing.status_code == 404
+
+
+def test_upi_payment_link_defaults_and_custom_shop_env(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default_upi = build_upi_payment_url(425.0)
+    assert default_upi == "upi://pay?pa=zabaani.shop@upi&pn=Sharma%20Kirana%20Store&am=425&cu=INR"
+    assert build_upi_payment_url(0.0) == ""
+
+    monkeypatch.setenv("SHOP_UPI_ID", "custom.kirana@okicici")
+    monkeypatch.setenv("SHOP_NAME", "Patel Mart")
+    custom_upi = build_upi_payment_url(125.5)
+    assert custom_upi == "upi://pay?pa=custom.kirana@okicici&pn=Patel%20Mart&am=125.50&cu=INR"
+
+    wa_url = build_whatsapp_bill_url(customer_name="Priya", balance=125.5, transactions=[])
+    decoded = unquote(wa_url.split("text=", 1)[1])
+    assert "Pay via UPI: upi://pay?pa=custom.kirana@okicici&pn=Patel%20Mart&am=125.50&cu=INR" in decoded
+
+    settled_wa = build_whatsapp_bill_url(customer_name="Priya", balance=0.0, transactions=[])
+    assert "upi://pay" not in unquote(settled_wa.split("text=", 1)[1])
+

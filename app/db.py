@@ -12,12 +12,15 @@ from typing import Iterator
 from app.config import get_database_path
 from app.models import (
     CustomerLedgerOut,
+    DailySummaryOut,
     ExtractedItem,
     LedgerSummaryOut,
     TransactionItemOut,
     TransactionOut,
 )
-from app.whatsapp import build_whatsapp_bill_url
+from app.whatsapp import build_upi_payment_url, build_whatsapp_bill_url
+
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 _HONORIFIC_RE = re.compile(r"\s+(?:ji|bhai|bhaiya|sir|madam|avaru|garu)$", re.IGNORECASE)
 
@@ -309,6 +312,7 @@ def _build_customer_out(conn: sqlite3.Connection, row: sqlite3.Row) -> CustomerL
         balance=balance,
         transactions=transactions,
     )
+    upi_url = build_upi_payment_url(balance)
     return CustomerLedgerOut(
         id=row["id"],
         name=row["name"],
@@ -318,6 +322,7 @@ def _build_customer_out(conn: sqlite3.Connection, row: sqlite3.Row) -> CustomerL
         transaction_count=len(transactions),
         updated_at=row["updated_at"],
         whatsapp_url=whatsapp_url,
+        upi_url=upi_url,
         transactions=transactions,
     )
 
@@ -535,3 +540,91 @@ def delete_customer(customer_id: int, db_path: Path | None = None) -> float:
         if cur.rowcount == 0:
             raise KeyError(f"Customer {customer_id} not found")
     return get_total_receivable(db_path=db_path)
+
+
+def update_transaction_amount(
+    transaction_id: int,
+    new_amount: float,
+    db_path: Path | None = None,
+) -> tuple[CustomerLedgerOut, TransactionOut, float]:
+    """Update a transaction's INR amount (quick inline edit) and recalculate balances."""
+    resolved = round(float(new_amount), 2)
+    if resolved <= 0:
+        raise ValueError("Transaction amount must be greater than zero.")
+
+    with get_connection(db_path) as conn:
+        tx_row = conn.execute(
+            "SELECT id, customer_id, tx_type FROM transactions WHERE id = ?",
+            (transaction_id,),
+        ).fetchone()
+        if tx_row is None:
+            raise KeyError(f"Transaction {transaction_id} not found")
+
+        customer_id = int(tx_row["customer_id"])
+        now_iso = _utc_now_iso()
+        conn.execute(
+            "UPDATE transactions SET total_amount = ? WHERE id = ?",
+            (resolved, transaction_id),
+        )
+        # Keep single-item bills synchronized with the edited total
+        item_rows = conn.execute(
+            "SELECT id FROM transaction_items WHERE transaction_id = ?",
+            (transaction_id,),
+        ).fetchall()
+        if len(item_rows) == 1:
+            conn.execute(
+                "UPDATE transaction_items SET price = ? WHERE id = ?",
+                (resolved, item_rows[0]["id"]),
+            )
+        conn.execute(
+            "UPDATE customers SET updated_at = ? WHERE id = ?",
+            (now_iso, customer_id),
+        )
+        cust_row = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            (customer_id,),
+        ).fetchone()
+        customer_out = _build_customer_out(conn, cust_row)
+        tx_out = next(tx for tx in customer_out.transactions if tx.id == transaction_id)
+
+    total_receivable = get_total_receivable(db_path=db_path)
+    return customer_out, tx_out, total_receivable
+
+
+def get_daily_summary(db_path: Path | None = None) -> DailySummaryOut:
+    """Aggregate today's (IST) credit given, payments received, and overall pending receivables."""
+    today_ist = datetime.now(_IST).date()
+    summary = get_ledger_summary(db_path=db_path)
+
+    total_credit_today = 0.0
+    total_paid_today = 0.0
+    credit_count_today = 0
+    payment_count_today = 0
+
+    for customer in summary.customers:
+        for tx in customer.transactions:
+            try:
+                tx_dt = datetime.fromisoformat(tx.created_at)
+                if tx_dt.tzinfo is None:
+                    tx_dt = tx_dt.replace(tzinfo=timezone.utc)
+                tx_date = tx_dt.astimezone(_IST).date()
+            except ValueError:
+                continue
+            if tx_date != today_ist:
+                continue
+            if tx.tx_type == "credit":
+                total_credit_today += tx.total_amount
+                credit_count_today += 1
+            else:
+                total_paid_today += tx.total_amount
+                payment_count_today += 1
+
+    return DailySummaryOut(
+        date=today_ist.isoformat(),
+        total_credit_today=round(total_credit_today, 2),
+        total_paid_today=round(total_paid_today, 2),
+        credit_count_today=credit_count_today,
+        payment_count_today=payment_count_today,
+        total_receivable=summary.total_receivable,
+        customer_count=summary.customer_count,
+    )

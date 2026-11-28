@@ -267,3 +267,86 @@ def test_invalid_gemini_api_error_returns_clean_message(
     assert "Invalid or unauthorized Gemini API key" in body["message"]
 
 
+def test_voice_daily_summary_intent_and_endpoint(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Seeded totals created today: credit 240+140+525+680 = 1585, paid 100+500 = 600, receivable = 985
+    summary_res = client.get("/api/summary/today")
+    assert summary_res.status_code == 200
+    summary_data = summary_res.json()
+    assert summary_data["total_credit_today"] == 1585.0
+    assert summary_data["total_paid_today"] == 600.0
+    assert summary_data["total_receivable"] == 985.0
+    assert summary_data["credit_count_today"] == 4
+    assert summary_data["payment_count_today"] == 2
+
+    def fake_daily_summary(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="daily_summary",
+            customer_name="",
+            spoken_reply="Aaj ka hisaab nikaal rahe hain.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_daily_summary)
+    res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "Aaj ka total hisaab batao"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["intent"] == "daily_summary"
+    assert body["daily_summary"]["total_credit_today"] == 1585.0
+    assert body["daily_summary"]["total_paid_today"] == 600.0
+    assert body["daily_summary"]["total_receivable"] == 985.0
+    assert "1,585" in body["spoken_reply"]
+    assert "600" in body["spoken_reply"]
+    assert "985" in body["spoken_reply"]
+
+
+def test_inline_edit_transaction_amount_and_upi_refresh(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_misheard_credit(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="add_credit",
+            customer_name="Meera",
+            items=[ExtractedItem(name="Rice", quantity="5 kilo", price=250.0)],
+            total_amount=250.0,
+            spoken_reply="Meera ke khaate mein ₹250 likh diya.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_misheard_credit)
+    voice_res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "Meera ko 5 kilo rice 350 rupaye udhaar likho"},
+    ).json()
+
+    tx_id = voice_res["transaction"]["id"]
+    assert voice_res["upi_url"] == "upi://pay?pa=zabaani.shop@upi&pn=Sharma%20Kirana%20Store&am=250&cu=INR"
+
+    # Shopkeeper fixes misheard 250 -> 350 inline
+    patch_res = client.patch(f"/api/transactions/{tx_id}", json={"total_amount": 350.0})
+    assert patch_res.status_code == 200
+    patched = patch_res.json()
+    assert patched["transaction"]["total_amount"] == 350.0
+    assert patched["customer"]["balance"] == 350.0
+    assert patched["total_receivable"] == 985.0 + 350.0
+    assert patched["upi_url"] == "upi://pay?pa=zabaani.shop@upi&pn=Sharma%20Kirana%20Store&am=350&cu=INR"
+    decoded_wa = unquote(patched["whatsapp_url"].split("text=", 1)[1])
+    assert "upi://pay?pa=zabaani.shop@upi" in decoded_wa
+    assert "am=350" in decoded_wa
+
+    assert client.patch("/api/transactions/999999", json={"total_amount": 100.0}).status_code == 404
+    assert client.patch(f"/api/transactions/{tx_id}", json={"total_amount": 0}).status_code == 422
+
+
+

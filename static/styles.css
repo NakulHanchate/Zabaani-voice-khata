@@ -234,3 +234,13 @@ dialog::backdrop {
   background: rgba(24, 24, 27, 0.55);
   backdrop-filter: blur(2px);
 }
+
+/* Copy confirmation live status (hidden via opacity so screen readers still announce) */
+.copy-status {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.copy-status.is-visible {
+  opacity: 1;
+}

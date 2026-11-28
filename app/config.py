@@ -84,3 +84,27 @@ def get_database_path() -> Path:
     """Return the resolved SQLite database file path."""
     raw = os.getenv("DATABASE_PATH", "./data/zabaani.db").strip() or "./data/zabaani.db"
     return Path(raw)
+
+
+def _get_optional_setting(name: str, default: str) -> str:
+    """Read an optional setting from env, falling back to .env and then default."""
+    val = os.getenv(name, "").strip()
+    if val:
+        return val
+    if os.getenv("ZABAANI_DISABLE_DOTENV") != "1":
+        dotenv_path = _BASE_DIR / ".env"
+        if dotenv_path.is_file():
+            file_val = (dotenv_values(dotenv_path).get(name) or "").strip()
+            if file_val:
+                return file_val
+    return default
+
+
+def get_shop_upi_id() -> str:
+    """Return the merchant's UPI VPA for payment links and QR codes."""
+    return _get_optional_setting("SHOP_UPI_ID", "zabaani.shop@upi")
+
+
+def get_shop_name() -> str:
+    """Return the merchant display name for UPI payment links."""
+    return _get_optional_setting("SHOP_NAME", "Sharma Kirana Store")

@@ -18,12 +18,14 @@ Your job is to:
 4. Classify `intent`:
    - "add_credit": Shopkeeper is recording goods given on credit (udhaar / udri / saala / khata likh do / bill add).
    - "record_payment": Customer paid or deposited money (jama / diya / paid / settled / kottidare).
-   - "check_balance": Shopkeeper asks how much a customer owes (baaki kitna hai / total balance / hisaab / baki eshtu).
-   - "unknown": Speech is silent, unclear, or unrelated to shop accounts.
-5. Extract `customer_name` cleanly (e.g. "Ramesh", "Priya", "Suresh"), omitting honorifics like "ji", "bhai", "avaru".
+   - "check_balance": Shopkeeper asks how much a specific customer owes (baaki kitna hai / total balance / hisaab / baki eshtu).
+   - "daily_summary": Shopkeeper asks for today's overall shop summary across all customers (e.g. "Aaj ka total hisaab batao", "How much udhaar today?", "Aaj kitna jama aur udhaar hua?", "Ivattu ottu hisab helu").
+   - "unknown": Speech is silent, too noisy/unclear to be sure of customer/amount, or unrelated to shop accounts.
+5. Extract `customer_name` cleanly (e.g. "Ramesh", "Priya", "Suresh"), omitting honorifics like "ji", "bhai", "avaru". For "daily_summary", leave `customer_name` empty.
 6. For "add_credit", extract every itemized product into `items` (name, quantity, price in INR). Compute `total_amount` as the sum of item prices (or the stated total if items have no individual prices).
 7. For "record_payment", extract the paid `total_amount` in INR and leave `items` empty.
-8. Write a short, warm 1-sentence `spoken_reply` in the SAME language the shopkeeper spoke (e.g., Hinglish/Hindi for Hindi/Hinglish speakers, Kannada for Kannada speakers, English for English speakers).
+8. If background shop noise makes a name or price ambiguous, do NOT guess—set `intent="unknown"` while still writing whatever you heard in `transcript` and asking politely to repeat in `spoken_reply`.
+9. Write a short, warm 1-sentence `spoken_reply` in the SAME language the shopkeeper spoke (e.g., Hinglish/Hindi for Hindi/Hinglish speakers, Kannada for Kannada speakers, English for English speakers).
 """
 
 

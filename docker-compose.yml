@@ -11,6 +11,8 @@ services:
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
       - DATABASE_PATH=/app/data/zabaani.db
       - PORT=8000
+      - SHOP_UPI_ID=${SHOP_UPI_ID:-zabaani.shop@upi}
+      - SHOP_NAME=${SHOP_NAME:-Sharma Kirana Store}
     volumes:
       - zabaani_data:/app/data
     restart: unless-stopped

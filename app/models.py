@@ -30,7 +30,7 @@ class VoiceExtraction(BaseModel):
         default="hi-IN",
         description="Best BCP-47 locale for browser speechSynthesis confirmation.",
     )
-    intent: Literal["add_credit", "record_payment", "check_balance", "unknown"] = Field(
+    intent: Literal["add_credit", "record_payment", "check_balance", "daily_summary", "unknown"] = Field(
         default="unknown",
         description="Shopkeeper action intent.",
     )
@@ -87,7 +87,26 @@ class CustomerLedgerOut(BaseModel):
     transaction_count: int
     updated_at: str
     whatsapp_url: str = ""
+    upi_url: str = ""
     transactions: list[TransactionOut] = Field(default_factory=list)
+
+
+class DailySummaryOut(BaseModel):
+    """Today's aggregate credit, payments, and total pending receivables."""
+
+    date: str
+    total_credit_today: float
+    total_paid_today: float
+    credit_count_today: int
+    payment_count_today: int
+    total_receivable: float
+    customer_count: int
+
+
+class TransactionAmountUpdate(BaseModel):
+    """Inline amount edit payload for fixing a misheard transaction figure."""
+
+    total_amount: float = Field(gt=0, description="Corrected transaction amount in INR.")
 
 
 class LedgerSummaryOut(BaseModel):
@@ -104,6 +123,8 @@ class StatusOut(BaseModel):
     status: Literal["ready", "key not set"]
     api_key_configured: bool
     model: str
+    shop_upi_id: str = "zabaani.shop@upi"
+    shop_name: str = "Sharma Kirana Store"
 
 
 class TextVoiceRequest(BaseModel):
@@ -130,4 +151,8 @@ class VoiceProcessResponse(BaseModel):
     customer: CustomerLedgerOut | None = None
     transaction: TransactionOut | None = None
     whatsapp_url: str = ""
+    upi_url: str = ""
+    shop_upi_id: str = ""
+    shop_name: str = ""
+    daily_summary: DailySummaryOut | None = None
     total_receivable: float = 0.0
