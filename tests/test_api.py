@@ -1314,6 +1314,16 @@ def test_extracted_item_stagger_and_amount_count_animations_respect_reduced_moti
     assert "(prefers-reduced-motion: reduce)" in js
 
 
+def test_benchmark_harness_runs_cleanly_in_process(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    import asyncio
+    from scripts.bench import parse_args, run_benchmark
+
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "isolated_bench.db"))
+    monkeypatch.setenv("DEMO_MODE", "0")
+    rc = asyncio.run(run_benchmark(parse_args(["--in-process", "--runs", "2"])))
+    assert rc == 0
+
+
 
 
 
