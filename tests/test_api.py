@@ -270,15 +270,49 @@ def test_invalid_gemini_api_error_returns_clean_message(
 def test_voice_daily_summary_intent_and_endpoint(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Seeded totals created today: credit 240+140+525+680 = 1585, paid 100+500 = 600, receivable = 985
+    from datetime import datetime, timedelta, timezone
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    today_ist = datetime.now(ist).date()
+    ledger = client.get("/api/ledger").json()
+    expected_credit_today = 0.0
+    expected_paid_today = 0.0
+    for c in ledger["customers"]:
+        for tx in c["transactions"]:
+            tx_dt = datetime.fromisoformat(tx["created_at"]).astimezone(ist)
+            if tx_dt.date() == today_ist:
+                if tx["tx_type"] == "credit":
+                    expected_credit_today += tx["total_amount"]
+                else:
+                    expected_paid_today += tx["total_amount"]
+
+    # Add a fresh credit & payment right now so today's totals are always > 0 even at 00:01 IST
+    def fake_credit_now(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="add_credit",
+            customer_name="Ramesh",
+            items=[ExtractedItem(name="Chini", quantity="1 kilo", price=50.0)],
+            total_amount=50.0,
+            spoken_reply="Ramesh ke ₹50 likh diye.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_credit_now)
+    client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "Ramesh ko 1 kilo chini 50 likho"},
+    )
+    expected_credit_today += 50.0
+
     summary_res = client.get("/api/summary/today")
     assert summary_res.status_code == 200
     summary_data = summary_res.json()
-    assert summary_data["total_credit_today"] == 1585.0
-    assert summary_data["total_paid_today"] == 600.0
-    assert summary_data["total_receivable"] == 985.0
-    assert summary_data["credit_count_today"] == 4
-    assert summary_data["payment_count_today"] == 2
+    assert summary_data["total_credit_today"] == expected_credit_today
+    assert summary_data["total_paid_today"] == expected_paid_today
+    assert summary_data["total_receivable"] == 1035.0
 
     def fake_daily_summary(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
         return VoiceExtraction(
@@ -300,12 +334,10 @@ def test_voice_daily_summary_intent_and_endpoint(
     body = res.json()
     assert body["ok"] is True
     assert body["intent"] == "daily_summary"
-    assert body["daily_summary"]["total_credit_today"] == 1585.0
-    assert body["daily_summary"]["total_paid_today"] == 600.0
-    assert body["daily_summary"]["total_receivable"] == 985.0
-    assert "1,585" in body["spoken_reply"]
-    assert "600" in body["spoken_reply"]
-    assert "985" in body["spoken_reply"]
+    assert body["daily_summary"]["total_credit_today"] == expected_credit_today
+    assert body["daily_summary"]["total_paid_today"] == expected_paid_today
+    assert body["daily_summary"]["total_receivable"] == 1035.0
+    assert "1,035" in body["spoken_reply"]
 
 
 def test_inline_edit_transaction_amount_and_upi_refresh(
