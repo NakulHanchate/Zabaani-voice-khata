@@ -623,7 +623,7 @@ async function startRecording() {
   if (state.isRecording || state.isProcessing) return;
   hideFeedback();
 
-  if (!state.apiKeyConfigured) {
+  if (!state.apiKeyConfigured && !state.demoMode) {
     updateApiStatusUI(false);
     els.keyWarningBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     showFeedback('Cannot record voice: Gemini API key not set.');
@@ -719,7 +719,7 @@ function stopHandsfreeLoop() {
 
 async function startHandsfreeLoop() {
   if (!state.handsfreeFlag || state.handsfreeActive) return;
-  if (!state.apiKeyConfigured) {
+  if (!state.apiKeyConfigured && !state.demoMode) {
     showFeedback('Cannot enable hands-free mode: Gemini API key not set.');
     return;
   }
