@@ -587,6 +587,55 @@
     </div>
   </dialog>
 
+  <!-- Native Modal Dialog for Confirming Customer Deletion -->
+  <dialog id="delete-customer-dialog" closedby="any" aria-labelledby="delete-customer-dialog-title" aria-describedby="delete-customer-summary" class="rounded-3xl bg-white border border-stone-300 shadow-2xl p-0 max-w-sm w-[calc(100%-2rem)] text-zinc-900 m-auto">
+    <form method="dialog" class="p-5 sm:p-6 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <h1 id="delete-customer-dialog-title" class="text-lg font-extrabold text-zinc-900">
+          Delete Customer Khata?
+        </h1>
+        <button
+          type="submit"
+          value="cancel"
+          id="close-delete-dialog-x"
+          aria-label="Cancel and close delete dialog"
+          class="min-w-[44px] min-h-[44px] rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-sm font-bold text-zinc-800"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="rounded-2xl bg-red-50 border border-red-200 p-3.5 space-y-1">
+        <p id="delete-customer-name" class="text-base font-extrabold text-zinc-900"></p>
+        <p id="delete-customer-summary" class="text-xs font-semibold text-red-950 tabular-nums"></p>
+      </div>
+
+      <p class="text-xs leading-relaxed text-zinc-700">
+        This permanently removes the customer and all recorded entries. This cannot be undone.
+      </p>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button
+          type="submit"
+          value="cancel"
+          id="cancel-delete-customer-btn"
+          autofocus
+          class="min-h-[44px] px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-zinc-800"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          value="confirm"
+          id="confirm-delete-customer-btn"
+          class="min-h-[44px] px-4 py-2 rounded-xl bg-[#b91c1c] hover:bg-red-800 text-white text-xs font-extrabold shadow-xs"
+        >
+          Delete Customer
+        </button>
+      </div>
+    </form>
+  </dialog>
+
   <script type="module" src="/static/app.js"></script>
 </body>
 </html>

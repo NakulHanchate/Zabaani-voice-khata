@@ -235,6 +235,11 @@ dialog::backdrop {
   backdrop-filter: blur(2px);
 }
 
+#delete-customer-dialog button:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* Copy confirmation live status (hidden via opacity so screen readers still announce) */
 .copy-status {
   opacity: 0;

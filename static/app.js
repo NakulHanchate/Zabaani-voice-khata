@@ -46,6 +46,8 @@ const state = {
   pointerDownAt: 0,
   justStoppedByHold: false,
   speechUnlocked: false,
+  pendingDeleteCustomer: null,
+  deleteDialogTrigger: null,
 };
 
 const els = {
@@ -114,6 +116,11 @@ const els = {
   upiQrDeepLink: document.getElementById('upi-qr-deep-link'),
   copyUpiLinkBtn: document.getElementById('copy-upi-link-btn'),
   copyUpiStatus: document.getElementById('copy-upi-status'),
+  deleteCustomerDialog: document.getElementById('delete-customer-dialog'),
+  deleteCustomerName: document.getElementById('delete-customer-name'),
+  deleteCustomerSummary: document.getElementById('delete-customer-summary'),
+  cancelDeleteCustomerBtn: document.getElementById('cancel-delete-customer-btn'),
+  confirmDeleteCustomerBtn: document.getElementById('confirm-delete-customer-btn'),
   ledgerSection: document.getElementById('ledger-section'),
   ledgerCountSummary: document.getElementById('ledger-count-summary'),
   toggleAllBtn: document.getElementById('toggle-all-btn'),
@@ -874,6 +881,20 @@ function buildCustomerCard(customer, openCustomerId) {
     actionButtons.appendChild(qrBtn);
   }
 
+  const deleteCustomerBtn = document.createElement('button');
+  deleteCustomerBtn.type = 'button';
+  deleteCustomerBtn.className =
+    'delete-customer-btn min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-300 bg-red-50 hover:bg-red-100 text-red-900 text-xs font-bold';
+  deleteCustomerBtn.textContent = 'Delete Customer';
+  deleteCustomerBtn.setAttribute(
+    'aria-label',
+    `Delete ${customer.name} (${customer.transaction_count} entries, balance ${formatInr(customer.balance)})`,
+  );
+  deleteCustomerBtn.addEventListener('click', () => {
+    openDeleteCustomerDialog(customer, deleteCustomerBtn);
+  });
+  actionButtons.appendChild(deleteCustomerBtn);
+
   actionBar.append(statsText, actionButtons);
   body.appendChild(actionBar);
 
@@ -997,6 +1018,44 @@ async function saveEditedAmount(transactionId, newAmount) {
   } catch (err) {
     showFeedback(err.message || 'Could not update amount.');
   }
+}
+
+async function removeCustomer(customerId, customerName) {
+  try {
+    const res = await fetchJson(`/api/customers/${customerId}`, { method: 'DELETE' }, 8_000);
+    updateTotalReceivable(res.total_receivable);
+    if (state.lastResultPayload?.customer?.id === customerId) {
+      state.lastTransactionId = null;
+      els.resultUndoBtn.hidden = true;
+      els.resultEditAmountBtn.hidden = true;
+      els.resultEditForm.hidden = true;
+      els.resultWhatsappLink.hidden = true;
+      els.resultUpiQrBtn.hidden = true;
+    }
+    announce(`Deleted ${customerName}'s khata.`);
+    await loadLedger(state.searchQuery);
+    const firstSummary = els.ledgerList.querySelector('details > summary');
+    if (firstSummary) {
+      firstSummary.focus();
+    } else {
+      els.customerSearchInput.focus();
+    }
+  } catch (err) {
+    showFeedback(err.message || 'Could not delete customer.');
+  }
+}
+
+function openDeleteCustomerDialog(customer, triggerEl = null) {
+  state.pendingDeleteCustomer = customer;
+  state.deleteDialogTrigger = triggerEl;
+  const count = Number(customer.transaction_count) || 0;
+  const entryWord = count === 1 ? 'entry' : 'entries';
+  const balLabel = customer.balance < 0
+    ? `${formatInr(Math.abs(customer.balance))} Advance`
+    : formatInr(customer.balance);
+  els.deleteCustomerName.textContent = customer.name;
+  els.deleteCustomerSummary.textContent = `${count} ${entryWord} · Balance: ${balLabel}`;
+  els.deleteCustomerDialog.showModal();
 }
 
 function openUpiQrDialog({ upiUrl, customerName, amount, shopName, shopUpiId }) {
@@ -1162,6 +1221,22 @@ function enableDialogLightDismissFallback(dialog) {
 
 enableDialogLightDismissFallback(els.apiKeyDialog);
 enableDialogLightDismissFallback(els.upiQrDialog);
+enableDialogLightDismissFallback(els.deleteCustomerDialog);
+
+els.deleteCustomerDialog.addEventListener('close', () => {
+  const result = els.deleteCustomerDialog.returnValue;
+  els.deleteCustomerDialog.returnValue = '';
+  const target = state.pendingDeleteCustomer;
+  const trigger = state.deleteDialogTrigger;
+  state.pendingDeleteCustomer = null;
+  state.deleteDialogTrigger = null;
+
+  if (result === 'confirm' && target) {
+    void removeCustomer(target.id, target.name);
+  } else if (trigger && trigger.isConnected) {
+    trigger.focus();
+  }
+});
 
 els.closeUpiDialogX.addEventListener('click', () => {
   els.upiQrDialog.close('cancel');

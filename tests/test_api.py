@@ -539,5 +539,25 @@ def test_fuzzy_customer_matching_suggestions_and_confirm_new(
     assert "Did you mean" in client.get("/static/app.js").text
 
 
+def test_delete_customer_confirmation_dialog_contract(client: TestClient) -> None:
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+
+    assert 'id="delete-customer-dialog"' in html
+    assert 'closedby="any"' in html
+    assert 'id="delete-customer-name"' in html
+    assert 'id="delete-customer-summary"' in html
+    assert 'id="cancel-delete-customer-btn"' in html
+    assert 'id="confirm-delete-customer-btn"' in html
+
+    assert "window.confirm" not in js
+    assert ".innerHTML" not in js
+    assert "openDeleteCustomerDialog" in js
+    assert "deleteCustomerBtn" in js
+    assert "result === 'confirm'" in js
+    assert "trigger.focus()" in js
+
+
+
 
 
