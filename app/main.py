@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from google.genai import errors as genai_errors
@@ -529,6 +531,25 @@ def _classify_gemini_error(exc: genai_errors.APIError) -> str:
     return "Could not process with Gemini right now. Please check your API key and network."
 
 
+async def _call_blocking_extractor(fn, *args, **kwargs):
+    """Execute sync (or async) Gemini extractor without blocking the FastAPI event loop."""
+
+    def _invoke():
+        try:
+            return fn(*args, **kwargs)
+        except TypeError:
+            if "api_key_override" not in kwargs:
+                raise
+            # Compatibility if tests monkeypatch extractors without api_key_override
+            fallback_kwargs = {k: v for k, v in kwargs.items() if k != "api_key_override"}
+            return fn(*args, **fallback_kwargs)
+
+    result = await run_in_threadpool(_invoke)
+    if inspect.isawaitable(result):
+        return await result
+    return result
+
+
 @app.post("/api/voice", response_model=VoiceProcessResponse)
 async def process_voice_audio(
     audio: UploadFile = File(...),
@@ -560,15 +581,12 @@ async def process_voice_audio(
 
     effective_mime = mime_type or audio.content_type or "audio/webm"
     try:
-        try:
-            extraction = extract_from_audio(
-                audio_bytes,
-                mime_type=effective_mime,
-                api_key_override=x_gemini_api_key,
-            )
-        except TypeError:
-            # Compatibility if tests monkeypatch extract_from_audio with 2 positional/keyword args
-            extraction = extract_from_audio(audio_bytes, mime_type=effective_mime)
+        extraction = await _call_blocking_extractor(
+            extract_from_audio,
+            audio_bytes,
+            mime_type=effective_mime,
+            api_key_override=x_gemini_api_key,
+        )
     except RuntimeError as exc:
         if "key not set" in str(exc).lower():
             return _key_not_set_response()
@@ -612,11 +630,11 @@ async def process_voice_phrase(
         return _key_not_set_response()
 
     try:
-        try:
-            extraction = extract_from_text(payload.text, api_key_override=x_gemini_api_key)
-        except TypeError:
-            # Compatibility if tests monkeypatch extract_from_text with 1 arg
-            extraction = extract_from_text(payload.text)
+        extraction = await _call_blocking_extractor(
+            extract_from_text,
+            payload.text,
+            api_key_override=x_gemini_api_key,
+        )
     except RuntimeError as exc:
         if "key not set" in str(exc).lower():
             return _key_not_set_response()

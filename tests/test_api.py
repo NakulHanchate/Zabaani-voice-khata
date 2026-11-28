@@ -381,4 +381,50 @@ def test_inline_edit_transaction_amount_and_upi_refresh(
     assert client.patch(f"/api/transactions/{tx_id}", json={"total_amount": 0}).status_code == 422
 
 
+def test_concurrent_voice_requests_do_not_block_event_loop(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    import time
+    import httpx
+
+    # Legacy 1-arg signature ensures TypeError compatibility shim stays intact inside threadpool
+    def fake_slow_extract(phrase: str) -> VoiceExtraction:
+        time.sleep(1.0)
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="check_balance",
+            customer_name="Ramesh",
+            spoken_reply="Ramesh ka balance ₹380 hai.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_slow_extract)
+
+    async def _run_pair():
+        transport = httpx.ASGITransport(app=main_module.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+            t0 = time.perf_counter()
+            r1, r2 = await asyncio.gather(
+                ac.post(
+                    "/api/voice/text",
+                    headers={"X-Gemini-Api-Key": "AIzaConcurrentKey12345"},
+                    json={"text": "Ramesh ka baaki"},
+                ),
+                ac.post(
+                    "/api/voice/text",
+                    headers={"X-Gemini-Api-Key": "AIzaConcurrentKey12345"},
+                    json={"text": "Ramesh balance"},
+                ),
+            )
+            elapsed = time.perf_counter() - t0
+            return r1, r2, elapsed
+
+    r1, r2, elapsed = asyncio.run(_run_pair())
+    assert r1.status_code == 200 and r1.json()["ok"] is True
+    assert r2.status_code == 200 and r2.json()["ok"] is True
+    assert elapsed < 1.6, f"Expected concurrent requests ~1s, took {elapsed:.2f}s"
+
+
 
