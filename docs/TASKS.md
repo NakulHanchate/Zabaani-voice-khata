@@ -25,7 +25,7 @@
 | 21 | Task 24: Replace emoji with one SVG icon set | P1 | C UI | done | Inline Lucide `<symbol>` sprite (`zabaani-icon-sprite`, ISC attribution) in `static/index.html`, replaced all UI emoji/symbol icons across HTML & `static/app.js` with `aria-hidden="true"` `<use>` SVGs via `createSpriteIcon`/`setSpriteIconHref`, and added icon regression test. |
 | 22 | Task 23: Customer cards: avatars and status chips | P1 | C UI | done | Depends on 11, 15; added deterministic hash initials circle avatars (`aria-hidden="true"`, 6 AA-contrast `.customer-avatar--0..5` palettes) + explicit text status chips (`Overdue` from aging buckets, `Near limit`, `Settled` at ₹0 balance) on customer cards and tests. |
 | 23 | Task 25: Typography: Inter + Noto Devanagari/Kannada | P1 | C UI | done | Added `Inter`, `Noto Sans Devanagari`, and `Noto Sans Kannada` with `display=swap` + fallback stack, unitless `line-height: 1.5`/`1.25`, `text-wrap: balance`/`pretty`, dedicated `zabaani-fonts-v1` font caching in `static/sw.js`, and tests. |
-| 24 | Task 26: Skeletons, toasts with Undo, empty states | P1 | C UI | pending | |
+| 24 | Task 26: Skeletons, toasts with Undo, empty states | P1 | C UI | done | Added reduced-motion-safe `renderLedgerSkeletons` in `loadLedger`, floating polite `#toast-snackbar` (`aria-live="polite"`) with working `#toast-undo-btn` wired to `undoTransaction`, inline SVG khata illustration in `#ledger-empty` while preserving `role="alert"` on error/warning banners, and tests. |
 | 25 | Task 28: Dark mode and large-text toggle | P1 | C UI | pending | Depends on 24 |
 | 26 | Task 17: Statements and export | P2 | B Features | pending | Depends on 5 |
 | 27 | Task 18: UPI note (tn) and reference (tr) parameters | P2 | B Features | pending | Depends on 1 |

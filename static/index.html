@@ -693,7 +693,17 @@
       <div id="ledger-list" class="space-y-3"></div>
 
       <!-- Empty State -->
-      <div id="ledger-empty" hidden class="rounded-3xl bg-white border border-stone-300 p-8 text-center space-y-2">
+      <div id="ledger-empty" hidden class="rounded-3xl bg-white border border-stone-300 p-8 text-center space-y-3">
+        <div class="mx-auto w-16 h-16 rounded-2xl bg-orange-50 border border-orange-200 flex items-center justify-center text-[#C2410C]" aria-hidden="true">
+          <svg viewBox="0 0 48 48" class="w-11 h-11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="7" width="26" height="34" rx="4" fill="#FFF7ED" stroke="currentColor"/>
+            <line x1="15" y1="7" x2="15" y2="41" stroke="currentColor"/>
+            <line x1="20" y1="16" x2="29" y2="16" stroke="currentColor"/>
+            <line x1="20" y1="23" x2="27" y2="23" stroke="currentColor"/>
+            <circle cx="35" cy="35" r="8" fill="#C2410C" stroke="#FFFFFF" stroke-width="2"/>
+            <path d="M35 31v8M31 35h8" stroke="#FFFFFF" stroke-width="2.2"/>
+          </svg>
+        </div>
         <p class="text-base font-bold text-zinc-800">No matching khata accounts found</p>
         <p class="text-sm text-zinc-600">Tap the microphone above and say a customer's name to create an entry.</p>
       </div>
@@ -900,6 +910,36 @@
       </div>
     </section>
   </main>
+
+  <!-- Polite Non-Blocking Toast Snackbar with Undo Action -->
+  <div
+    id="toast-snackbar"
+    role="status"
+    aria-live="polite"
+    hidden
+    class="toast-snackbar rounded-2xl bg-zinc-900 text-white border border-zinc-700 shadow-lg px-4 py-3 flex items-center justify-between gap-3"
+  >
+    <p id="toast-message" class="text-xs sm:text-sm font-bold leading-snug"></p>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button
+        type="button"
+        id="toast-undo-btn"
+        hidden
+        class="min-h-[36px] px-3 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-extrabold inline-flex items-center gap-1"
+      >
+        <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true"><use href="#icon-undo-2"/></svg>
+        <span>Undo</span>
+      </button>
+      <button
+        type="button"
+        id="toast-dismiss-btn"
+        aria-label="Dismiss notification"
+        class="min-w-[36px] min-h-[36px] rounded-xl border border-zinc-600 bg-zinc-800 hover:bg-zinc-700 text-white inline-flex items-center justify-center"
+      >
+        <svg class="w-4 h-4 shrink-0" aria-hidden="true"><use href="#icon-x"/></svg>
+      </button>
+    </div>
+  </div>
 
   <footer class="border-t border-stone-300 bg-white mt-8 pb-20 md:pb-4">
     <div class="max-w-3xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600">

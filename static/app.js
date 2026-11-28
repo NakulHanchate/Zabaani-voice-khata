@@ -51,6 +51,8 @@ const state = {
   speechUnlocked: false,
   pendingDeleteCustomer: null,
   deleteDialogTrigger: null,
+  toastTimerId: null,
+  toastUndoTxId: null,
   recoveryItems: [],
   recoveryCursor: 0,
   lastRecoveryPayload: null,
@@ -188,6 +190,10 @@ const els = {
   clearSearchBtn: document.getElementById('clear-search-btn'),
   ledgerList: document.getElementById('ledger-list'),
   ledgerEmpty: document.getElementById('ledger-empty'),
+  toastSnackbar: document.getElementById('toast-snackbar'),
+  toastMessage: document.getElementById('toast-message'),
+  toastUndoBtn: document.getElementById('toast-undo-btn'),
+  toastDismissBtn: document.getElementById('toast-dismiss-btn'),
   livePolite: document.getElementById('live-polite'),
   liveAssertive: document.getElementById('live-assertive'),
 };
@@ -257,6 +263,28 @@ function announce(message, urgent = false) {
   requestAnimationFrame(() => {
     region.textContent = message;
   });
+}
+
+function hideToast() {
+  clearTimeout(state.toastTimerId);
+  state.toastUndoTxId = null;
+  if (els.toastSnackbar) els.toastSnackbar.hidden = true;
+  if (els.toastUndoBtn) els.toastUndoBtn.hidden = true;
+  if (els.toastMessage) els.toastMessage.textContent = '';
+}
+
+function showToast(message, undoTransactionId = null) {
+  if (!els.toastSnackbar || !els.toastMessage) return;
+  clearTimeout(state.toastTimerId);
+  state.toastUndoTxId = undoTransactionId || null;
+  els.toastMessage.textContent = message;
+  if (els.toastUndoBtn) {
+    els.toastUndoBtn.hidden = !state.toastUndoTxId;
+  }
+  els.toastSnackbar.hidden = false;
+  state.toastTimerId = window.setTimeout(() => {
+    hideToast();
+  }, 6000);
 }
 
 function showFeedback(message) {
@@ -829,6 +857,12 @@ async function handleVoiceResponse(payload) {
   renderResultCard(payload);
   speakText(payload.spoken_reply, payload.tts_locale || 'hi-IN');
   announce(payload.spoken_reply || 'Khata updated');
+  if (payload.transaction?.id) {
+    const label = payload.customer_name
+      ? `${payload.customer_name}: ${formatInr(payload.total_amount)} saved`
+      : 'Khata entry saved';
+    showToast(label, payload.transaction.id);
+  }
   await Promise.all([
     loadLedger(state.searchQuery, payload.customer?.id ?? null),
     loadRecovery(),
@@ -1370,8 +1404,36 @@ function syncToggleAllButton() {
   els.toggleAllBtn.setAttribute('aria-expanded', String(allOpen));
 }
 
+function renderLedgerSkeletons(count = 3) {
+  const placeholders = [];
+  for (let i = 0; i < count; i += 1) {
+    const row = document.createElement('div');
+    row.className = 'ledger-skeleton-card';
+    row.setAttribute('aria-hidden', 'true');
+
+    const left = document.createElement('div');
+    left.className = 'flex items-center gap-2.5';
+    const circle = document.createElement('span');
+    circle.className = 'skeleton-line w-8 h-8 rounded-full';
+    const bar = document.createElement('span');
+    bar.className = 'skeleton-line w-32 h-4';
+    left.append(circle, bar);
+
+    const pill = document.createElement('span');
+    pill.className = 'skeleton-line w-20 h-6';
+
+    row.append(left, pill);
+    placeholders.push(row);
+  }
+  els.ledgerEmpty.hidden = true;
+  els.ledgerList.replaceChildren(...placeholders);
+}
+
 async function loadLedger(search = '', openCustomerId = null) {
   const url = search ? `/api/ledger?q=${encodeURIComponent(search)}` : '/api/ledger';
+  if (!els.ledgerList.querySelector('details.customer-card')) {
+    renderLedgerSkeletons(3);
+  }
   try {
     const data = await fetchJson(url, {}, 8_000);
     updateTotalReceivable(data.total_receivable);
@@ -1748,6 +1810,7 @@ async function undoTransaction(transactionId) {
         : 'Entry undone and removed from ledger.';
     }
     announce('Transaction removed and balance reverted.');
+    showToast('Entry undone and balance reverted.');
     await Promise.all([
       loadLedger(state.searchQuery, res.customer?.id ?? null),
       loadRecovery(),
@@ -2553,6 +2616,22 @@ if (els.remindAllBtn) {
     } else {
       updateRemindAllButton();
     }
+  });
+}
+
+if (els.toastUndoBtn) {
+  els.toastUndoBtn.addEventListener('click', () => {
+    const txId = state.toastUndoTxId;
+    hideToast();
+    if (txId) {
+      void undoTransaction(txId);
+    }
+  });
+}
+
+if (els.toastDismissBtn) {
+  els.toastDismissBtn.addEventListener('click', () => {
+    hideToast();
   });
 }
 

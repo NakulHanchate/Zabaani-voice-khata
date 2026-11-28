@@ -1191,6 +1191,25 @@ def test_typography_fonts_fallback_stack_and_sw_caching(client: TestClient) -> N
     assert "fonts.gstatic.com" in sw
 
 
+def test_skeletons_undo_toast_and_empty_state_illustration(client: TestClient) -> None:
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    css = client.get("/static/styles.css").text
+    assert 'id="toast-snackbar"' in html
+    assert 'role="status"' in html and 'aria-live="polite"' in html
+    assert 'id="toast-undo-btn"' in html
+    assert "No matching khata accounts found" in html
+    assert "<svg" in html.split('id="ledger-empty"')[1].split("No matching khata accounts found")[0]
+    assert "renderLedgerSkeletons" in js
+    assert "showToast" in js
+    assert ".ledger-skeleton-card" in css
+    assert ".toast-snackbar" in css
+    # Alert roles remain intact on error/warning banners
+    assert 'id="key-warning-banner" role="alert"' in html
+    assert 'id="feedback-banner" role="alert"' in html
+    assert 'id="pin-error-text" role="alert"' in html
+
+
 
 
 
