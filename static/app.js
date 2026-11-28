@@ -1148,6 +1148,27 @@ function buildTransactionRow(customer, tx) {
   return li;
 }
 
+function getCustomerInitials(name) {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) {
+    return Array.from(parts[0])[0].toUpperCase();
+  }
+  return `${Array.from(parts[0])[0]}${Array.from(parts[1])[0]}`.toUpperCase();
+}
+
+function getAvatarPaletteIndex(name) {
+  const key = String(name || '').trim().toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return hash % 6;
+}
+
 function buildCustomerCard(customer, openCustomerId) {
   const details = document.createElement('details');
   details.className = 'customer-card shadow-xs';
@@ -1161,6 +1182,12 @@ function buildCustomerCard(customer, openCustomerId) {
   const leftWrap = document.createElement('span');
   leftWrap.className = 'customer-summary-title';
 
+  const avatar = document.createElement('span');
+  const paletteIdx = getAvatarPaletteIndex(customer.normalized_name || customer.name);
+  avatar.className = `customer-avatar customer-avatar--${paletteIdx}`;
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.textContent = getCustomerInitials(customer.name);
+
   const nameSpan = document.createElement('span');
   nameSpan.textContent = customer.name;
 
@@ -1168,13 +1195,29 @@ function buildCustomerCard(customer, openCustomerId) {
   countSpan.className = 'text-xs font-semibold text-zinc-600';
   countSpan.textContent = `(${customer.transaction_count} ${customer.transaction_count === 1 ? 'entry' : 'entries'})`;
 
-  leftWrap.append(nameSpan, countSpan);
+  leftWrap.append(avatar, nameSpan, countSpan);
+
+  const aging = customer.aging || {};
+  const isOverdue = Number(aging.days_8_30 || 0) > 0 || Number(aging.days_30_plus || 0) > 0;
+  if (isOverdue && Number(customer.balance) > 0) {
+    const overdueChip = document.createElement('span');
+    overdueChip.className = 'status-chip status-chip--overdue px-2 py-0.5 rounded-md bg-red-100 text-red-950 border border-red-300 text-[11px] font-extrabold';
+    overdueChip.textContent = 'Overdue';
+    leftWrap.appendChild(overdueChip);
+  }
 
   if (customer.near_limit) {
     const limitChip = document.createElement('span');
-    limitChip.className = 'near-limit-chip px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-extrabold';
+    limitChip.className = 'near-limit-chip status-chip status-chip--near-limit px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-extrabold';
     limitChip.textContent = 'Near limit';
     leftWrap.appendChild(limitChip);
+  }
+
+  if (Number(customer.balance) === 0) {
+    const settledChip = document.createElement('span');
+    settledChip.className = 'status-chip status-chip--settled px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-950 border border-emerald-300 text-[11px] font-extrabold';
+    settledChip.textContent = 'Settled';
+    leftWrap.appendChild(settledChip);
   }
 
   const balancePill = buildBalancePill(customer.balance);

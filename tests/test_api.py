@@ -1162,6 +1162,20 @@ def test_svg_icon_sprite_replaces_ui_emojis(client: TestClient) -> None:
     assert ".innerHTML" not in js
 
 
+def test_customer_cards_include_deterministic_avatars_and_status_chips(client: TestClient) -> None:
+    js = client.get("/static/app.js").text
+    css = client.get("/static/styles.css").text
+    assert "getCustomerInitials" in js
+    assert "getAvatarPaletteIndex" in js
+    assert "customer-avatar--" in js
+    assert "status-chip--overdue" in js and "Overdue" in js
+    assert "status-chip--settled" in js and "Settled" in js
+    assert "status-chip--near-limit" in js and "Near limit" in js
+    for idx in range(6):
+        assert f".customer-avatar--{idx}" in css
+    assert ".innerHTML" not in js
+
+
 
 
 
