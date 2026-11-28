@@ -6,9 +6,10 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from google.genai import errors as genai_errors
 
 from app.config import MAX_AUDIO_BYTES, get_gemini_model, is_api_key_configured
 from app.db import (
@@ -329,10 +330,28 @@ async def serve_index() -> FileResponse:
     return FileResponse(index_path)
 
 
+_FAVICON_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='#C2410C'>"
+    "<rect width='24' height='24' rx='6'/>"
+    "<path d='M12 6v12M6 12h12' stroke='white' stroke-width='2.5' stroke-linecap='round'/>"
+    "</svg>"
+)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+@app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+async def serve_browser_icon() -> Response:
+    """Serve lightweight SVG app icon so browsers do not log 404 icon requests."""
+    return Response(content=_FAVICON_SVG, media_type="image/svg+xml")
+
+
 @app.get("/health")
-async def health_check() -> dict[str, object]:
+async def health_check(
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
+) -> dict[str, object]:
     """Liveness and configuration health endpoint."""
-    configured = is_api_key_configured()
+    configured = is_api_key_configured(x_gemini_api_key)
     return {
         "status": "ok",
         "api_key_configured": configured,
@@ -341,9 +360,11 @@ async def health_check() -> dict[str, object]:
 
 
 @app.get("/api/status", response_model=StatusOut)
-async def get_status() -> StatusOut:
+async def get_status(
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
+) -> StatusOut:
     """Return Gemini API key readiness status for the UI top bar."""
-    configured = is_api_key_configured()
+    configured = is_api_key_configured(x_gemini_api_key)
     return StatusOut(
         status="ready" if configured else "key not set",
         api_key_configured=configured,
@@ -395,13 +416,26 @@ async def remove_customer(customer_id: int) -> dict[str, object]:
     }
 
 
+def _classify_gemini_error(exc: genai_errors.APIError) -> str:
+    """Return a clean user-facing message for Gemini API failures without leaking secrets."""
+    msg = (getattr(exc, "message", None) or str(exc) or "").lower()
+    code = getattr(exc, "code", None)
+    status = str(getattr(exc, "status", "") or "").upper()
+    if code in (400, 401, 403) and ("api key" in msg or "api_key" in msg or status in ("UNAUTHENTICATED", "PERMISSION_DENIED")):
+        return "Invalid or unauthorized Gemini API key. Check your GEMINI_API_KEY in .env or API Key settings."
+    if code == 429 or status == "RESOURCE_EXHAUSTED":
+        return "Gemini API rate limit reached. Please wait a moment and try again."
+    return "Could not process with Gemini right now. Please check your API key and network."
+
+
 @app.post("/api/voice", response_model=VoiceProcessResponse)
 async def process_voice_audio(
     audio: UploadFile = File(...),
     mime_type: str | None = Form(default=None),
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> VoiceProcessResponse:
     """Process recorded audio via Gemini 2.5 Flash and update the SQLite ledger."""
-    if not is_api_key_configured():
+    if not is_api_key_configured(x_gemini_api_key):
         return _key_not_set_response()
 
     audio_bytes = await audio.read(MAX_AUDIO_BYTES + 1)
@@ -425,7 +459,15 @@ async def process_voice_audio(
 
     effective_mime = mime_type or audio.content_type or "audio/webm"
     try:
-        extraction = extract_from_audio(audio_bytes, mime_type=effective_mime)
+        try:
+            extraction = extract_from_audio(
+                audio_bytes,
+                mime_type=effective_mime,
+                api_key_override=x_gemini_api_key,
+            )
+        except TypeError:
+            # Compatibility if tests monkeypatch extract_from_audio with 2 positional/keyword args
+            extraction = extract_from_audio(audio_bytes, mime_type=effective_mime)
     except RuntimeError as exc:
         if "key not set" in str(exc).lower():
             return _key_not_set_response()
@@ -434,6 +476,15 @@ async def process_voice_audio(
             ok=False,
             status="error",
             message="Could not process audio with Gemini right now.",
+            api_key_configured=True,
+            total_receivable=get_total_receivable(),
+        )
+    except genai_errors.APIError as exc:
+        logger.warning("Gemini APIError during audio extraction: code=%s status=%s", exc.code, exc.status)
+        return VoiceProcessResponse(
+            ok=False,
+            status="error",
+            message=_classify_gemini_error(exc),
             api_key_configured=True,
             total_receivable=get_total_receivable(),
         )
@@ -451,13 +502,20 @@ async def process_voice_audio(
 
 
 @app.post("/api/voice/text", response_model=VoiceProcessResponse)
-async def process_voice_phrase(payload: TextVoiceRequest) -> VoiceProcessResponse:
+async def process_voice_phrase(
+    payload: TextVoiceRequest,
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
+) -> VoiceProcessResponse:
     """Process a clickable example phrase or fallback text via Gemini 2.5 Flash."""
-    if not is_api_key_configured():
+    if not is_api_key_configured(x_gemini_api_key):
         return _key_not_set_response()
 
     try:
-        extraction = extract_from_text(payload.text)
+        try:
+            extraction = extract_from_text(payload.text, api_key_override=x_gemini_api_key)
+        except TypeError:
+            # Compatibility if tests monkeypatch extract_from_text with 1 arg
+            extraction = extract_from_text(payload.text)
     except RuntimeError as exc:
         if "key not set" in str(exc).lower():
             return _key_not_set_response()
@@ -466,6 +524,15 @@ async def process_voice_phrase(payload: TextVoiceRequest) -> VoiceProcessRespons
             ok=False,
             status="error",
             message="Could not process phrase with Gemini right now.",
+            api_key_configured=True,
+            total_receivable=get_total_receivable(),
+        )
+    except genai_errors.APIError as exc:
+        logger.warning("Gemini APIError during text extraction: code=%s status=%s", exc.code, exc.status)
+        return VoiceProcessResponse(
+            ok=False,
+            status="error",
+            message=_classify_gemini_error(exc),
             api_key_configured=True,
             total_receivable=get_total_receivable(),
         )

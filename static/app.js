@@ -14,8 +14,11 @@ const dateFormatter = new Intl.DateTimeFormat('en-IN', {
   minute: '2-digit',
 });
 
+const SESSION_KEY_STORAGE = 'zabaani_gemini_api_key';
+
 const state = {
   apiKeyConfigured: false,
+  serverHasEnvKey: false,
   isRecording: false,
   isProcessing: false,
   ttsMuted: false,
@@ -34,6 +37,7 @@ const state = {
   pointerHoldActive: false,
   pointerDownAt: 0,
   justStoppedByHold: false,
+  speechUnlocked: false,
 };
 
 const els = {
@@ -42,6 +46,13 @@ const els = {
   apiStatusIcon: document.getElementById('api-status-icon'),
   apiStatusText: document.getElementById('api-status-text'),
   keyWarningBanner: document.getElementById('key-warning-banner'),
+  openKeyDialogBtn: document.getElementById('open-key-dialog-btn'),
+  apiKeyDialog: document.getElementById('api-key-dialog'),
+  closeKeyDialogX: document.getElementById('close-key-dialog-x'),
+  apiKeyForm: document.getElementById('api-key-form'),
+  geminiKeyInput: document.getElementById('gemini-key-input'),
+  toggleKeyVisibilityBtn: document.getElementById('toggle-key-visibility-btn'),
+  geminiKeyError: document.getElementById('gemini-key-error'),
   feedbackBanner: document.getElementById('feedback-banner'),
   feedbackBannerText: document.getElementById('feedback-banner-text'),
   dismissFeedbackBtn: document.getElementById('dismiss-feedback-btn'),
@@ -68,6 +79,7 @@ const els = {
   resultItemsContainer: document.getElementById('result-items-container'),
   resultItemsBody: document.getElementById('result-items-body'),
   resultReply: document.getElementById('result-reply'),
+  speakingBadge: document.getElementById('speaking-badge'),
   replayReplyBtn: document.getElementById('replay-reply-btn'),
   resultWhatsappLink: document.getElementById('result-whatsapp-link'),
   resultUndoBtn: document.getElementById('result-undo-btn'),
@@ -82,6 +94,34 @@ const els = {
   livePolite: document.getElementById('live-polite'),
   liveAssertive: document.getElementById('live-assertive'),
 };
+
+function getSessionApiKey() {
+  try {
+    return (window.sessionStorage.getItem(SESSION_KEY_STORAGE) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function setSessionApiKey(key) {
+  try {
+    const cleaned = (key || '').trim();
+    if (cleaned) {
+      window.sessionStorage.setItem(SESSION_KEY_STORAGE, cleaned);
+    } else {
+      window.sessionStorage.removeItem(SESSION_KEY_STORAGE);
+    }
+  } catch {
+    // Ignore storage restrictions in private modes
+  }
+}
+
+function isLikelyValidApiKey(key) {
+  const cleaned = (key || '').trim();
+  if (cleaned.length < 10) return false;
+  const lowered = cleaned.toLowerCase();
+  return !lowered.startsWith('your_') && !lowered.startsWith('your-') && !lowered.startsWith('placeholder');
+}
 
 function formatInr(value) {
   return inrFormatter.format(Number(value) || 0);
@@ -118,15 +158,17 @@ function updateApiStatusUI(configured) {
   state.apiKeyConfigured = Boolean(configured);
   if (state.apiKeyConfigured) {
     els.apiStatusPill.className =
-      'px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-emerald-50 border-emerald-300 text-emerald-900';
+      'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100 transition-colors';
     els.apiStatusIcon.textContent = '✓';
     els.apiStatusText.textContent = 'Ready';
+    els.apiStatusPill.setAttribute('aria-label', 'Gemini API status: Ready. Click to manage API key.');
     els.keyWarningBanner.hidden = true;
   } else {
     els.apiStatusPill.className =
-      'px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-red-50 border-red-300 text-red-900';
+      'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-red-50 border-red-300 text-red-900 hover:bg-red-100 transition-colors';
     els.apiStatusIcon.textContent = '⚠';
     els.apiStatusText.textContent = 'key not set';
+    els.apiStatusPill.setAttribute('aria-label', 'Gemini API status: key not set. Click to enter API key.');
     els.keyWarningBanner.hidden = false;
   }
 }
@@ -135,11 +177,26 @@ function updateTotalReceivable(amount) {
   els.totalReceivableBadge.textContent = formatInr(amount);
 }
 
+function unlockSpeechSynthesis() {
+  if (state.speechUnlocked || state.ttsMuted || !('speechSynthesis' in window)) return;
+  try {
+    const warmup = new SpeechSynthesisUtterance('');
+    warmup.volume = 0;
+    window.speechSynthesis.speak(warmup);
+    state.speechUnlocked = true;
+  } catch {
+    // Ignore on platforms restricting silent speech warmup
+  }
+}
+
 function speakText(text, locale = 'hi-IN') {
   if (!text) return;
   state.lastReplyText = text;
   state.lastTtsLocale = locale;
-  if (state.ttsMuted || !('speechSynthesis' in window)) return;
+  if (state.ttsMuted || !('speechSynthesis' in window)) {
+    els.speakingBadge.hidden = true;
+    return;
+  }
 
   try {
     window.speechSynthesis.cancel();
@@ -157,9 +214,20 @@ function speakText(text, locale = 'hi-IN') {
     if (preferredVoice) {
       utterance.voice = preferredVoice;
     }
+
+    utterance.addEventListener('start', () => {
+      els.speakingBadge.hidden = false;
+    });
+    utterance.addEventListener('end', () => {
+      els.speakingBadge.hidden = true;
+    });
+    utterance.addEventListener('error', () => {
+      els.speakingBadge.hidden = true;
+    });
+
     window.speechSynthesis.speak(utterance);
   } catch {
-    // Ignore speech synthesis errors on restricted platforms
+    els.speakingBadge.hidden = true;
   }
 }
 
@@ -218,6 +286,9 @@ function startWaveformAndTimer(stream) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     state.audioContext = new AudioCtx();
+    if (state.audioContext.state === 'suspended') {
+      void state.audioContext.resume();
+    }
     const source = state.audioContext.createMediaStreamSource(stream);
     state.analyser = state.audioContext.createAnalyser();
     state.analyser.fftSize = 32;
@@ -300,6 +371,7 @@ async function startRecording() {
     });
 
     recorder.addEventListener('stop', () => {
+      const recordedDurationMs = Date.now() - state.recordingStartedAt;
       stopWaveformAndTimer();
       cleanupMediaStream();
       setRecordingUI(false);
@@ -309,14 +381,14 @@ async function startRecording() {
       state.audioChunks = [];
       state.mediaRecorder = null;
 
-      if (blob.size === 0) {
-        showFeedback('No audio captured. Please tap the mic and speak clearly.');
+      if (blob.size < 200 || recordedDurationMs < 250) {
+        showFeedback('Recording was too short. Tap to Speak, finish speaking, then tap Stop.');
         return;
       }
       void submitAudioBlob(blob, finalMime);
     });
 
-    recorder.start(200);
+    recorder.start();
     setRecordingUI(true);
     startWaveformAndTimer(stream);
     announce('Recording started. Speak now.');
@@ -344,7 +416,13 @@ async function fetchJson(url, options = {}, timeoutMs = 10_000) {
     ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
 
-  const response = await fetch(url, { ...options, signal });
+  const headers = new Headers(options.headers || {});
+  const sessionKey = getSessionApiKey();
+  if (sessionKey && !headers.has('X-Gemini-Api-Key')) {
+    headers.set('X-Gemini-Api-Key', sessionKey);
+  }
+
+  const response = await fetch(url, { ...options, headers, signal });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.detail || data.message || `Request failed (${response.status})`);
@@ -712,15 +790,116 @@ async function undoTransaction(transactionId) {
   }
 }
 
-async function initApp() {
+async function refreshApiStatus() {
   try {
     const status = await fetchJson('/api/status', {}, 6_000);
     updateApiStatusUI(status.api_key_configured);
+    return status.api_key_configured;
   } catch {
     updateApiStatusUI(false);
+    return false;
   }
+}
 
+async function initApp() {
+  await refreshApiStatus();
   await loadLedger('');
+}
+
+function clearKeyInputError() {
+  els.geminiKeyInput.removeAttribute('aria-invalid');
+  els.geminiKeyError.hidden = true;
+  els.geminiKeyError.textContent = '';
+}
+
+function showKeyInputError(message) {
+  els.geminiKeyInput.setAttribute('aria-invalid', 'true');
+  els.geminiKeyError.textContent = message;
+  els.geminiKeyError.hidden = false;
+  els.geminiKeyInput.focus();
+}
+
+function openApiKeyDialog() {
+  clearKeyInputError();
+  els.geminiKeyInput.value = getSessionApiKey();
+  els.geminiKeyInput.type = 'password';
+  els.toggleKeyVisibilityBtn.setAttribute('aria-pressed', 'false');
+  els.toggleKeyVisibilityBtn.setAttribute('aria-label', 'Show API key');
+  els.toggleKeyVisibilityBtn.textContent = 'Show';
+  els.apiKeyDialog.showModal();
+}
+
+els.apiStatusPill.addEventListener('click', openApiKeyDialog);
+els.openKeyDialogBtn.addEventListener('click', openApiKeyDialog);
+els.closeKeyDialogX.addEventListener('click', () => {
+  els.apiKeyDialog.close('cancel');
+});
+
+els.toggleKeyVisibilityBtn.addEventListener('click', () => {
+  const show = els.geminiKeyInput.type === 'password';
+  els.geminiKeyInput.type = show ? 'text' : 'password';
+  els.toggleKeyVisibilityBtn.setAttribute('aria-pressed', String(show));
+  els.toggleKeyVisibilityBtn.setAttribute('aria-label', show ? 'Hide API key' : 'Show API key');
+  els.toggleKeyVisibilityBtn.textContent = show ? 'Hide' : 'Show';
+});
+
+els.geminiKeyInput.addEventListener('input', clearKeyInputError);
+
+els.apiKeyForm.addEventListener('submit', (event) => {
+  const action = event.submitter?.value || 'save';
+  if (action !== 'save') return;
+
+  const candidate = els.geminiKeyInput.value.trim();
+  if (!isLikelyValidApiKey(candidate)) {
+    event.preventDefault();
+    showKeyInputError('Please enter a valid Gemini API key (e.g., starting with AIza...).');
+  }
+});
+
+els.apiKeyDialog.addEventListener('close', () => {
+  const result = els.apiKeyDialog.returnValue;
+  els.apiKeyDialog.returnValue = '';
+
+  if (result === 'save') {
+    const candidate = els.geminiKeyInput.value.trim();
+    if (isLikelyValidApiKey(candidate)) {
+      setSessionApiKey(candidate);
+      hideFeedback();
+      void refreshApiStatus().then((ready) => {
+        if (ready) {
+          announce('Gemini API key applied. Tap to Speak is ready.');
+        }
+      });
+    }
+  } else if (result === 'clear') {
+    setSessionApiKey('');
+    void refreshApiStatus().then(() => {
+      announce('Switched to keyless demo mode.');
+    });
+  }
+});
+
+// Fallback light-dismiss for browsers without <dialog closedby="any"> (e.g. Safari)
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  const isOutsideDialog = (event, dialog) => {
+    const rect = dialog.getBoundingClientRect();
+    return (
+      event.clientX < rect.left ||
+      event.clientX > rect.right ||
+      event.clientY < rect.top ||
+      event.clientY > rect.bottom
+    );
+  };
+  let pressedOutside = false;
+  els.apiKeyDialog.addEventListener('pointerdown', (event) => {
+    pressedOutside = isOutsideDialog(event, els.apiKeyDialog);
+  });
+  els.apiKeyDialog.addEventListener('pointerup', (event) => {
+    if (pressedOutside && isOutsideDialog(event, els.apiKeyDialog)) {
+      els.apiKeyDialog.close('cancel');
+    }
+    pressedOutside = false;
+  });
 }
 
 // Event listeners
@@ -745,6 +924,7 @@ els.resultUndoBtn.addEventListener('click', () => {
 els.micButton.addEventListener('pointerdown', (event) => {
   if (event.button !== 0 && event.pointerType === 'mouse') return;
   if (state.isRecording || state.isProcessing) return;
+  unlockSpeechSynthesis();
   state.justStoppedByHold = false;
   state.pointerDownAt = Date.now();
   state.pointerHoldActive = true;
@@ -762,6 +942,10 @@ window.addEventListener('pointerup', () => {
   }
 });
 
+window.addEventListener('pointercancel', () => {
+  state.pointerHoldActive = false;
+});
+
 els.micButton.addEventListener('click', () => {
   if (state.isProcessing) return;
   if (state.justStoppedByHold) {
@@ -774,6 +958,7 @@ els.micButton.addEventListener('click', () => {
     stopRecording();
   } else if (!state.isRecording && !state.pointerDownAt) {
     // Keyboard activation (Enter / Space)
+    unlockSpeechSynthesis();
     void startRecording();
   }
   state.pointerDownAt = 0;
@@ -783,6 +968,7 @@ for (const btn of els.exampleButtons) {
   btn.addEventListener('click', () => {
     const phrase = btn.dataset.phrase;
     if (phrase) {
+      unlockSpeechSynthesis();
       void submitPhraseText(phrase);
     }
   });

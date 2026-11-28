@@ -212,7 +212,8 @@ body {
   .customer-card,
   .mic-btn,
   #api-status-pill,
-  #key-warning-banner {
+  #key-warning-banner,
+  dialog {
     border: 2px solid CanvasText;
   }
 
@@ -220,4 +221,16 @@ body {
     background-color: Highlight;
     color: HighlightText;
   }
+}
+
+/* Native modal <dialog> scroll containment & backdrop styling */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(24, 24, 27, 0.55);
+  backdrop-filter: blur(2px);
 }

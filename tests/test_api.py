@@ -204,3 +204,66 @@ def test_voice_payment_flow_and_gemini_service_client_call(
     assert len(captured_calls) == 1
     assert captured_calls[0]["model"] == "gemini-2.5-flash"
 
+
+def test_header_api_key_override_and_icon_routes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    icon = client.get("/favicon.ico")
+    assert icon.status_code == 200
+    assert "image/svg+xml" in icon.headers["content-type"]
+
+    # Without header or env, still key not set
+    assert client.get("/api/status").json()["status"] == "key not set"
+
+    # With X-Gemini-Api-Key header, status reports ready
+    res = client.get("/api/status", headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"})
+    assert res.status_code == 200
+    assert res.json()["status"] == "ready"
+    assert res.json()["api_key_configured"] is True
+
+    def fake_extract_with_override(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        assert api_key_override == "AIzaSessionOverrideKey12345"
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="check_balance",
+            customer_name="Ramesh",
+            spoken_reply="Ramesh ka kul baaki ₹380 hai.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_extract_with_override)
+    phrase_res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "Ramesh ka baaki kitna hai?"},
+    )
+    assert phrase_res.status_code == 200
+    assert phrase_res.json()["ok"] is True
+    assert phrase_res.json()["total_amount"] == 380.0
+
+
+def test_invalid_gemini_api_error_returns_clean_message(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from google.genai import errors as genai_errors
+
+    def fake_bad_key(*_args, **_kwargs):
+        raise genai_errors.ClientError(
+            400,
+            {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}},
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_bad_key)
+    res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaInvalidKey12345"},
+        json={"text": "Priya ka baaki kitna hai?"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is False
+    assert body["status"] == "error"
+    assert "Invalid or unauthorized Gemini API key" in body["message"]
+
+

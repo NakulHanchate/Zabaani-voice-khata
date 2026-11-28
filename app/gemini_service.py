@@ -5,7 +5,7 @@ from __future__ import annotations
 from google import genai
 from google.genai import types
 
-from app.config import get_gemini_api_key, get_gemini_model, is_valid_api_key
+from app.config import get_gemini_model, is_valid_api_key, resolve_gemini_api_key
 from app.models import VoiceExtraction
 
 _SYSTEM_INSTRUCTION = """You are Zabaani, an expert voice ledger assistant for Indian kirana shopkeepers, street vendors, and small merchants.
@@ -65,9 +65,13 @@ def _parse_response(response: types.GenerateContentResponse) -> VoiceExtraction:
     return VoiceExtraction.model_validate_json(raw_text)
 
 
-def extract_from_audio(audio_bytes: bytes, mime_type: str | None = None) -> VoiceExtraction:
+def extract_from_audio(
+    audio_bytes: bytes,
+    mime_type: str | None = None,
+    api_key_override: str | None = None,
+) -> VoiceExtraction:
     """Send raw audio bytes directly to Gemini 2.5 Flash for transcription and JSON extraction."""
-    api_key = get_gemini_api_key()
+    api_key = resolve_gemini_api_key(api_key_override)
     if not is_valid_api_key(api_key):
         raise RuntimeError("key not set")
 
@@ -89,9 +93,12 @@ def extract_from_audio(audio_bytes: bytes, mime_type: str | None = None) -> Voic
     return _parse_response(response)
 
 
-def extract_from_text(phrase: str) -> VoiceExtraction:
+def extract_from_text(
+    phrase: str,
+    api_key_override: str | None = None,
+) -> VoiceExtraction:
     """Extract structured khata intent from a spoken-style phrase using Gemini 2.5 Flash."""
-    api_key = get_gemini_api_key()
+    api_key = resolve_gemini_api_key(api_key_override)
     if not is_valid_api_key(api_key):
         raise RuntimeError("key not set")
 

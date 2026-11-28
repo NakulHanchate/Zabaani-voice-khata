@@ -59,9 +59,20 @@ def is_valid_api_key(api_key: str | None) -> bool:
     return True
 
 
-def is_api_key_configured() -> bool:
+def resolve_gemini_api_key(override_key: str | None = None) -> str:
+    """Resolve the active Gemini API key from env/.env first, then optional request override."""
+    configured = get_gemini_api_key()
+    if is_valid_api_key(configured):
+        return configured
+    candidate = (override_key or "").strip()
+    if is_valid_api_key(candidate):
+        return candidate
+    return ""
+
+
+def is_api_key_configured(override_key: str | None = None) -> bool:
     """Check dynamically whether a usable GEMINI_API_KEY is available."""
-    return is_valid_api_key(get_gemini_api_key())
+    return is_valid_api_key(resolve_gemini_api_key(override_key))
 
 
 def get_gemini_model() -> str:

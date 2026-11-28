@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Zabaani — Voice-First Digital Khata &amp; Bill Generator</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23C2410C'%3E%3Crect width='24' height='24' rx='6'/%3E%3Cpath d='M12 6v12M6 12h12' stroke='white' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -39,11 +40,15 @@
           <span id="total-receivable-badge" class="text-base font-extrabold text-[#B45309] tabular-nums">₹0</span>
         </div>
 
-        <!-- API Key Readiness Pill -->
-        <div id="api-status-pill" class="px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-stone-100 border-stone-300 text-zinc-800">
+        <!-- API Key Readiness Button -->
+        <button
+          type="button"
+          id="api-status-pill"
+          class="min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-stone-100 border-stone-300 text-zinc-800 hover:bg-stone-200 transition-colors"
+        >
           <span id="api-status-icon" aria-hidden="true">●</span>
           <span id="api-status-text">Checking...</span>
-        </div>
+        </button>
       </div>
     </div>
   </header>
@@ -51,18 +56,27 @@
   <main id="main-content" tabindex="-1" class="flex-1 w-full max-w-3xl mx-auto px-4 py-5 space-y-6">
     <!-- Keyless / API Key Status Alert Banner -->
     <div id="key-warning-banner" role="alert" hidden class="rounded-2xl border-2 border-red-700 bg-red-50 p-4 text-red-950 shadow-xs">
-      <div class="flex items-start gap-3">
-        <span class="text-xl leading-none mt-0.5" aria-hidden="true">⚠</span>
-        <div class="flex-1 space-y-1">
-          <p class="text-sm font-extrabold uppercase tracking-wide">
-            Gemini API Status: <span class="underline">key not set</span>
-          </p>
-          <p class="text-sm text-red-900">
-            Running in offline demo ledger mode with sample khata entries. Add a valid
-            <code class="px-1.5 py-0.5 rounded bg-red-100 font-mono text-xs border border-red-200">GEMINI_API_KEY</code>
-            in <code class="px-1.5 py-0.5 rounded bg-red-100 font-mono text-xs border border-red-200">.env</code> and restart to process live Hindi, Hinglish, Kannada, or English voice commands.
-          </p>
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="flex items-start gap-3 flex-1 min-w-[240px]">
+          <span class="text-xl leading-none mt-0.5" aria-hidden="true">⚠</span>
+          <div class="space-y-1">
+            <p class="text-sm font-extrabold uppercase tracking-wide">
+              Gemini API Status: <span class="underline">key not set</span>
+            </p>
+            <p class="text-sm text-red-900">
+              Running in offline demo ledger mode with sample khata entries. Enter your Gemini API key here or add
+              <code class="px-1.5 py-0.5 rounded bg-red-100 font-mono text-xs border border-red-200">GEMINI_API_KEY</code>
+              in <code class="px-1.5 py-0.5 rounded bg-red-100 font-mono text-xs border border-red-200">.env</code> to talk using the mic.
+            </p>
+          </div>
         </div>
+        <button
+          type="button"
+          id="open-key-dialog-btn"
+          class="min-h-[44px] px-4 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-extrabold shadow-xs shrink-0"
+        >
+          Enter Gemini API Key
+        </button>
       </div>
     </div>
 
@@ -234,9 +248,14 @@
 
       <!-- Spoken Reply Confirmation -->
       <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 flex items-center justify-between gap-3">
-        <div>
-          <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-900">Zabaani Confirmation</p>
-          <p id="result-reply" class="text-sm font-bold text-emerald-950 mt-0.5"></p>
+        <div class="space-y-0.5">
+          <div class="flex items-center gap-2">
+            <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-900">Zabaani Confirmation</p>
+            <span id="speaking-badge" hidden class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-950 text-[10px] font-extrabold">
+              Speaking...
+            </span>
+          </div>
+          <p id="result-reply" class="text-sm font-bold text-emerald-950"></p>
         </div>
         <button
           type="button"
@@ -335,6 +354,93 @@
       <span>Powered by Gemini 2.5 Flash &amp; SQLite</span>
     </div>
   </footer>
+
+  <!-- Native Modal Dialog for Configuring Gemini API Key -->
+  <dialog id="api-key-dialog" closedby="any" aria-labelledby="api-key-dialog-title" class="rounded-3xl bg-white border border-stone-300 shadow-2xl p-0 max-w-md w-[calc(100%-2rem)] text-zinc-900 m-auto">
+    <div class="p-5 sm:p-6 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <h1 id="api-key-dialog-title" class="text-lg font-extrabold text-zinc-900">
+          Connect Gemini API Key
+        </h1>
+        <button
+          type="button"
+          id="close-key-dialog-x"
+          aria-label="Close dialog"
+          class="min-w-[40px] min-h-[40px] rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-sm font-bold text-zinc-800"
+        >
+          ✕
+        </button>
+      </div>
+
+      <p id="gemini-key-help" class="text-xs leading-relaxed text-zinc-700">
+        Paste your Google Gemini API key from
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="font-bold text-[#C2410C] underline">Google AI Studio</a>
+        to enable live Hindi, Hinglish, Kannada, and English microphone transcription. Stored in this browser session only (never committed to Git).
+      </p>
+
+      <form id="api-key-form" method="dialog" class="space-y-4" novalidate>
+        <div class="space-y-1.5">
+          <label for="gemini-key-input" class="block text-xs font-bold uppercase tracking-wider text-zinc-800">
+            Gemini API Key <span aria-hidden="true">*</span>
+          </label>
+          <div class="flex gap-2">
+            <input
+              id="gemini-key-input"
+              name="gemini_api_key"
+              type="password"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="done"
+              autofocus
+              aria-describedby="gemini-key-help gemini-key-error"
+              placeholder="AIza..."
+              class="flex-1 min-h-[48px] px-3.5 py-2 rounded-2xl border border-stone-400 bg-white text-zinc-900 text-sm font-mono"
+            >
+            <button
+              type="button"
+              id="toggle-key-visibility-btn"
+              aria-pressed="false"
+              aria-label="Show API key"
+              class="min-h-[48px] px-3 rounded-2xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-zinc-800"
+            >
+              Show
+            </button>
+          </div>
+          <p id="gemini-key-error" hidden class="text-xs font-bold text-red-700"></p>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <button
+            type="submit"
+            value="clear"
+            formnovalidate
+            class="min-h-[44px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-zinc-800"
+          >
+            Use Keyless Mode
+          </button>
+          <div class="flex items-center gap-2">
+            <button
+              type="submit"
+              value="cancel"
+              formnovalidate
+              class="min-h-[44px] px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-zinc-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              value="save"
+              class="min-h-[44px] px-4 py-2 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white text-xs font-extrabold shadow-xs"
+            >
+              Save &amp; Enable Voice
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </dialog>
 
   <script type="module" src="/static/app.js"></script>
 </body>
