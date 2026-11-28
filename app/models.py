@@ -214,6 +214,7 @@ class StatusOut(BaseModel):
     shop_upi_id: str = "zabaani.shop@upi"
     shop_name: str = "Sharma Kirana Store"
     demo_mode: bool = False
+    handsfree: bool = False
     pin_required: bool = False
     pin_authenticated: bool = True
 

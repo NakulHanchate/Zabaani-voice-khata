@@ -27,6 +27,7 @@ from app.config import (
     get_shop_upi_id,
     is_api_key_configured,
     is_demo_mode,
+    is_handsfree_enabled,
     is_pin_enabled,
 )
 from app.db import (
@@ -804,6 +805,7 @@ async def get_status(
         shop_upi_id=get_shop_upi_id(),
         shop_name=get_shop_name(),
         demo_mode=is_demo_mode(),
+        handsfree=is_handsfree_enabled(),
         pin_required=pin_req,
         pin_authenticated=(not pin_req) or _is_request_authenticated(request),
     )

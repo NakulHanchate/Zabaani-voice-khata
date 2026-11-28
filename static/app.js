@@ -23,6 +23,16 @@ const LARGE_TEXT_STORAGE_KEY = 'zabaani_large_text';
 const state = {
   apiKeyConfigured: false,
   demoMode: false,
+  handsfreeFlag: false,
+  handsfreeActive: false,
+  handsfreeStream: null,
+  handsfreeAudioCtx: null,
+  handsfreeTimerId: null,
+  handsfreeRecorder: null,
+  handsfreeChunks: [],
+  handsfreeSpeaking: false,
+  handsfreeUtteranceStartedAt: 0,
+  handsfreeLastVoiceAt: 0,
   pinRequired: false,
   pinAuthenticated: true,
   serverHasEnvKey: false,
@@ -91,6 +101,10 @@ const els = {
   micIconIdle: document.getElementById('mic-icon-idle'),
   micIconStop: document.getElementById('mic-icon-stop'),
   micButtonLabel: document.getElementById('mic-button-label'),
+  handsfreeControls: document.getElementById('handsfree-controls'),
+  handsfreeToggleBtn: document.getElementById('handsfree-toggle-btn'),
+  handsfreeToggleLabel: document.getElementById('handsfree-toggle-label'),
+  handsfreeStateBadge: document.getElementById('handsfree-state-badge'),
   voiceSection: document.getElementById('voice-section'),
   settingsSection: document.getElementById('settings-section'),
   settingsKeyBtn: document.getElementById('settings-key-btn'),
@@ -632,6 +646,134 @@ async function startRecording() {
     } else {
       showFeedback('Could not access microphone. Please check your device settings.');
     }
+  }
+}
+
+function stopHandsfreeLoop() {
+  state.handsfreeActive = false;
+  state.handsfreeSpeaking = false;
+  if (state.handsfreeTimerId) {
+    clearInterval(state.handsfreeTimerId);
+    state.handsfreeTimerId = null;
+  }
+  if (state.handsfreeRecorder && state.handsfreeRecorder.state !== 'inactive') {
+    try {
+      state.handsfreeRecorder.stop();
+    } catch {
+      // Ignore already stopped recorder
+    }
+  }
+  state.handsfreeRecorder = null;
+  state.handsfreeChunks = [];
+  if (state.handsfreeStream) {
+    for (const track of state.handsfreeStream.getTracks()) track.stop();
+    state.handsfreeStream = null;
+  }
+  if (state.handsfreeAudioCtx) {
+    try {
+      void state.handsfreeAudioCtx.close();
+    } catch {
+      // Ignore AudioContext close error
+    }
+    state.handsfreeAudioCtx = null;
+  }
+  if (els.handsfreeToggleBtn) els.handsfreeToggleBtn.setAttribute('aria-pressed', 'false');
+  if (els.handsfreeToggleLabel) els.handsfreeToggleLabel.textContent = 'Hands-Free Mode: Off (Experimental)';
+  if (els.handsfreeStateBadge) els.handsfreeStateBadge.hidden = true;
+}
+
+async function startHandsfreeLoop() {
+  if (!state.handsfreeFlag || state.handsfreeActive) return;
+  if (!state.apiKeyConfigured) {
+    showFeedback('Cannot enable hands-free mode: Gemini API key not set.');
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    showFeedback('Continuous audio listening is not supported in this browser.');
+    return;
+  }
+  unlockSpeechSynthesis();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    state.handsfreeStream = stream;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      stopHandsfreeLoop();
+      showFeedback('Web Audio API unavailable for hands-free voice detection.');
+      return;
+    }
+    const audioCtx = new AudioCtx();
+    state.handsfreeAudioCtx = audioCtx;
+    const source = audioCtx.createMediaStreamSource(stream);
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    source.connect(analyser);
+
+    state.handsfreeActive = true;
+    if (els.handsfreeToggleBtn) els.handsfreeToggleBtn.setAttribute('aria-pressed', 'true');
+    if (els.handsfreeToggleLabel) els.handsfreeToggleLabel.textContent = 'Hands-Free Mode: On (Stop)';
+    if (els.handsfreeStateBadge) {
+      els.handsfreeStateBadge.textContent = 'Auto-listening...';
+      els.handsfreeStateBadge.hidden = false;
+    }
+
+    const pcmBuf = new Float32Array(analyser.fftSize);
+    const speechThreshold = 0.025;
+    const silenceStopMs = 1200;
+    const minUtteranceMs = 400;
+
+    state.handsfreeTimerId = window.setInterval(() => {
+      if (!state.handsfreeActive || state.isProcessing || state.isRecording) return;
+      if ('speechSynthesis' in window && window.speechSynthesis.speaking) return;
+
+      analyser.getFloatTimeDomainData(pcmBuf);
+      let sumSq = 0;
+      for (let i = 0; i < pcmBuf.length; i += 1) {
+        sumSq += pcmBuf[i] * pcmBuf[i];
+      }
+      const rms = Math.sqrt(sumSq / pcmBuf.length);
+      const now = Date.now();
+
+      if (rms >= speechThreshold) {
+        state.handsfreeLastVoiceAt = now;
+        if (!state.handsfreeSpeaking) {
+          state.handsfreeSpeaking = true;
+          state.handsfreeUtteranceStartedAt = now;
+          state.handsfreeChunks = [];
+          const mimeType = pickSupportedMimeType();
+          const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+          state.handsfreeRecorder = rec;
+          rec.addEventListener('dataavailable', (evt) => {
+            if (evt.data && evt.data.size > 0) state.handsfreeChunks.push(evt.data);
+          });
+          rec.addEventListener('stop', () => {
+            const elapsed = Date.now() - state.handsfreeUtteranceStartedAt;
+            const effectiveMime = rec.mimeType || mimeType || 'audio/webm';
+            const blob = new Blob(state.handsfreeChunks, { type: effectiveMime });
+            state.handsfreeChunks = [];
+            state.handsfreeRecorder = null;
+            if (state.handsfreeActive && elapsed >= minUtteranceMs && blob.size >= 300) {
+              if (els.handsfreeStateBadge) els.handsfreeStateBadge.textContent = 'Processing speech...';
+              void submitAudioBlob(blob, effectiveMime).finally(() => {
+                if (state.handsfreeActive && els.handsfreeStateBadge) {
+                  els.handsfreeStateBadge.textContent = 'Auto-listening...';
+                }
+              });
+            }
+          });
+          rec.start();
+          if (els.handsfreeStateBadge) els.handsfreeStateBadge.textContent = 'Hearing voice...';
+        }
+      } else if (state.handsfreeSpeaking && now - state.handsfreeLastVoiceAt >= silenceStopMs) {
+        state.handsfreeSpeaking = false;
+        if (state.handsfreeRecorder && state.handsfreeRecorder.state === 'recording') {
+          state.handsfreeRecorder.stop();
+        }
+      }
+    }, 80);
+  } catch {
+    stopHandsfreeLoop();
+    showFeedback('Microphone access denied for hands-free listening.');
   }
 }
 
@@ -2047,6 +2189,13 @@ async function refreshApiStatus() {
     if (status.shop_name) state.shopName = status.shop_name;
     state.pinRequired = Boolean(status.pin_required);
     state.pinAuthenticated = status.pin_authenticated !== false;
+    state.handsfreeFlag = Boolean(status.handsfree);
+    if (els.handsfreeControls) {
+      els.handsfreeControls.hidden = !state.handsfreeFlag;
+    }
+    if (!state.handsfreeFlag && state.handsfreeActive) {
+      stopHandsfreeLoop();
+    }
     if (els.lockKhataBtn) {
       els.lockKhataBtn.hidden = !state.pinRequired;
     }
@@ -2744,6 +2893,17 @@ if (els.largeTextToggleBtn) {
     const next = !document.documentElement.classList.contains('text-large');
     applyLargeTextPreference(next, true);
     announce(next ? 'Large text enabled.' : 'Standard text size enabled.');
+  });
+}
+
+if (els.handsfreeToggleBtn) {
+  els.handsfreeToggleBtn.addEventListener('click', () => {
+    if (state.handsfreeActive) {
+      stopHandsfreeLoop();
+      announce('Hands-free listening stopped.');
+    } else {
+      void startHandsfreeLoop();
+    }
   });
 }
 

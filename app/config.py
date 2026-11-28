@@ -142,3 +142,9 @@ def get_default_credit_limit() -> float | None:
         return val if val > 0 else None
     except ValueError:
         return None
+
+
+def is_handsfree_enabled() -> bool:
+    """Return True when experimental continuous hands-free VAD mode (HANDSFREE=1) is enabled."""
+    val = _get_optional_setting("HANDSFREE", "0").strip().lower()
+    return val in {"1", "true", "yes", "on"}

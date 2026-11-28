@@ -1270,6 +1270,25 @@ def test_statements_pdf_csv_export_and_sqlite_backup(client: TestClient, tmp_pat
     assert "/statement.pdf" in js
 
 
+def test_handsfree_feature_flag_off_by_default_and_gated_when_enabled(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default_status = client.get("/api/status").json()
+    assert default_status["handsfree"] is False
+
+    monkeypatch.setenv("HANDSFREE", "1")
+    enabled_status = client.get("/api/status").json()
+    assert enabled_status["handsfree"] is True
+
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    assert 'id="handsfree-controls" hidden' in html
+    assert 'id="handsfree-toggle-btn"' in html
+    assert "startHandsfreeLoop" in js
+    assert "stopHandsfreeLoop" in js
+    assert ".innerHTML" not in js
+
+
 
 
 
