@@ -232,4 +232,29 @@ def test_paise_storage_exact_decimals_and_legacy_db_migration(tmp_path) -> None:
         assert check_conn.execute("SELECT COUNT(*) AS c FROM transaction_items").fetchone()["c"] == 0
 
 
+def test_repo_excludes_secrets_and_db_and_fresh_db_seeds_from_code(tmp_path) -> None:
+    from pathlib import Path
+    from app.db import get_ledger_summary
+
+    root = Path(__file__).resolve().parent.parent
+    gitignore = (root / ".gitignore").read_text(encoding="utf-8")
+    dockerignore = (root / ".dockerignore").read_text(encoding="utf-8")
+
+    for pattern in (".env", "data/", "*.db"):
+        assert pattern in gitignore
+    for pattern in (".env", "data", "*.db"):
+        assert pattern in dockerignore
+
+    fresh = tmp_path / "fresh_clone.db"
+    init_db(db_path=fresh, seed=True)
+    summary = get_ledger_summary(db_path=fresh)
+    assert {c.name: c.balance for c in summary.customers} == {
+        "Ramesh": 380.0,
+        "Priya": 425.0,
+        "Suresh": 180.0,
+    }
+    assert summary.total_receivable == 985.0
+
+
+
 
