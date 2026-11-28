@@ -1024,6 +1024,71 @@ def test_per_customer_credit_limits_near_limit_and_non_blocking_warning(
     assert "Near limit" in client.get("/static/app.js").text
 
 
+def test_correct_last_voice_intent_updates_latest_and_handles_empty_ledger(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from app.db import init_db
+
+    # 1. Seeded Ramesh's latest credit is ₹140 (total balance 380). Voice says "nahi, 350 tha"
+    def fake_correct_last(phrase: str) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="correct_last",
+            customer_name="",
+            total_amount=350.0,
+            spoken_reply="Theek hai, rakam ₹350 kar di.",
+        )
+
+    # First ensure deterministic latest transaction belongs to a known entry we just added
+    def fake_add(phrase: str) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="add_credit",
+            customer_name="Ramesh",
+            items=[ExtractedItem(name="Rice", quantity="5 kilo", price=250.0)],
+            total_amount=250.0,
+            spoken_reply="Ramesh ke ₹250 likh diye.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_add)
+    added = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaCorrectKey12345"},
+        json={"text": "Ramesh ko 5 kilo rice 250 likho"},
+    ).json()
+    assert added["customer"]["balance"] == 630.0  # 380 + 250
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_correct_last)
+    corrected = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaCorrectKey12345"},
+        json={"text": "nahi, 350 tha"},
+    ).json()
+    assert corrected["ok"] is True
+    assert corrected["intent"] == "correct_last"
+    assert corrected["transaction"]["id"] == added["transaction"]["id"]
+    assert corrected["transaction"]["total_amount"] == 350.0
+    assert corrected["customer"]["balance"] == 730.0  # 380 + 350
+    assert corrected["total_receivable"] == 1335.0  # 985 + 350
+
+    # 2. Empty ledger (no transactions) -> needs_clarification cleanly
+    empty_db = tmp_path / "empty_correct.db"
+    init_db(db_path=empty_db, seed=False)
+    monkeypatch.setenv("DATABASE_PATH", str(empty_db))
+    empty_res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaCorrectKey12345"},
+        json={"text": "nahi, 350 tha"},
+    ).json()
+    assert empty_res["ok"] is False
+    assert empty_res["status"] == "needs_clarification"
+
+
+
 
 
 

@@ -1088,6 +1088,30 @@ def update_transaction_amount(
     return customer_out, tx_out, total_receivable
 
 
+def get_latest_transaction_id(customer_name: str = "", db_path: Path | None = None) -> int | None:
+    """Return the most recent transaction id (scoped to customer if matched, else global latest)."""
+    norm = normalize_customer_name(customer_name)
+    with get_connection(db_path) as conn:
+        if norm:
+            row = conn.execute(
+                """
+                SELECT t.id
+                FROM transactions t
+                JOIN customers c ON c.id = t.customer_id
+                WHERE c.normalized_name = ?
+                ORDER BY t.created_at DESC, t.id DESC
+                LIMIT 1
+                """,
+                (norm,),
+            ).fetchone()
+            if row is not None:
+                return int(row["id"])
+        row = conn.execute(
+            "SELECT id FROM transactions ORDER BY created_at DESC, id DESC LIMIT 1"
+        ).fetchone()
+        return int(row["id"]) if row is not None else None
+
+
 def get_daily_summary(db_path: Path | None = None) -> DailySummaryOut:
     """Aggregate today's (IST) credit given, payments received, and overall pending receivables."""
     today_ist = datetime.now(_IST).date()

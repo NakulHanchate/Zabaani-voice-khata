@@ -34,7 +34,14 @@ class VoiceExtraction(BaseModel):
         default="hi-IN",
         description="Best BCP-47 locale for browser speechSynthesis confirmation.",
     )
-    intent: Literal["add_credit", "record_payment", "check_balance", "daily_summary", "unknown"] = Field(
+    intent: Literal[
+        "add_credit",
+        "record_payment",
+        "check_balance",
+        "daily_summary",
+        "correct_last",
+        "unknown",
+    ] = Field(
         default="unknown",
         description="Shopkeeper action intent.",
     )

@@ -38,6 +38,7 @@ from app.db import (
     find_similar_customers,
     get_customer_by_id,
     get_daily_summary,
+    get_latest_transaction_id,
     get_ledger_summary,
     get_recovery_list,
     get_total_receivable,
@@ -378,6 +379,86 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
             shop_name=shop_name,
             daily_summary=summary,
             total_receivable=summary.total_receivable,
+        )
+
+    if extraction.intent == "correct_last":
+        if extraction.total_amount <= 0:
+            msg = (
+                "Please mention the corrected rupee amount."
+                if lang == "en"
+                else "Theek ki gayi rakam batayein."
+            )
+            return VoiceProcessResponse(
+                ok=False,
+                status="needs_clarification",
+                message=msg,
+                api_key_configured=True,
+                transcript=extraction.transcript,
+                detected_language=lang,
+                tts_locale=locale,
+                intent="correct_last",
+                customer_name=customer_name,
+                spoken_reply=msg,
+                total_receivable=get_total_receivable(),
+            )
+
+        latest_tx_id = get_latest_transaction_id(customer_name)
+        if latest_tx_id is None:
+            msg = (
+                "No recent transaction found to update."
+                if lang == "en"
+                else "Theek karne ke liye koi pichhli entry nahi mili."
+            )
+            return VoiceProcessResponse(
+                ok=False,
+                status="needs_clarification",
+                message=msg,
+                api_key_configured=True,
+                transcript=extraction.transcript,
+                detected_language=lang,
+                tts_locale=locale,
+                intent="correct_last",
+                customer_name=customer_name,
+                spoken_reply=msg,
+                total_receivable=get_total_receivable(),
+            )
+
+        customer, tx, total_receivable = update_transaction_amount(
+            transaction_id=latest_tx_id,
+            new_amount=extraction.total_amount,
+        )
+        base_reply = extraction.spoken_reply.strip() or (
+            f"Updated {customer.name}'s last entry to {format_inr(tx.total_amount)}."
+            if lang == "en"
+            else f"{customer.name} ki pichhli entry {format_inr(tx.total_amount)} kar di gayi."
+        )
+        reply = _append_balance_note(base_reply, customer.balance, lang)
+        whatsapp_url = build_whatsapp_bill_url(
+            customer_name=customer.name,
+            balance=customer.balance,
+            transactions=customer.transactions,
+            latest_tx=tx,
+        )
+        upi_url = build_upi_payment_url(customer.balance)
+        return VoiceProcessResponse(
+            ok=True,
+            status="success",
+            message=reply,
+            api_key_configured=True,
+            transcript=extraction.transcript,
+            detected_language=lang,
+            tts_locale=locale,
+            intent="correct_last",
+            customer_name=customer.name,
+            total_amount=tx.total_amount,
+            spoken_reply=reply,
+            customer=customer,
+            transaction=tx,
+            whatsapp_url=whatsapp_url,
+            upi_url=upi_url,
+            shop_upi_id=shop_upi_id,
+            shop_name=shop_name,
+            total_receivable=total_receivable,
         )
 
     if extraction.intent == "unknown" or not customer_name:

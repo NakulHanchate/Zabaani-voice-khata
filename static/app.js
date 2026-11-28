@@ -844,6 +844,11 @@ function renderResultCard(payload) {
       classes: 'bg-amber-50 border-amber-300 text-amber-900',
       amountLabel: 'Total Pending',
     },
+    correct_last: {
+      label: '✎ Corrected Last Entry',
+      classes: 'bg-sky-50 border-sky-300 text-sky-900',
+      amountLabel: 'Updated Amount',
+    },
     unknown: {
       label: '! Needs Clarification',
       classes: 'bg-amber-50 border-amber-300 text-amber-900',
