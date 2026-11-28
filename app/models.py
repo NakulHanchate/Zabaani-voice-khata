@@ -209,6 +209,27 @@ class ImportPhotoResponse(BaseModel):
     notes: str = ""
 
 
+class AskRequest(BaseModel):
+    """Natural-language question about the khata ledger."""
+
+    question: str = Field(min_length=1, max_length=500)
+
+
+class AskLedgerResponse(BaseModel):
+    """Grounded natural-language answer from allow-listed read-only ledger queries."""
+
+    ok: bool
+    status: Literal["success", "key_not_set", "error"]
+    message: str = ""
+    api_key_configured: bool = False
+    demo_mode: bool = False
+    question: str = ""
+    function_name: str = ""
+    data: object | None = None
+    spoken_reply: str = ""
+    tts_locale: str = "hi-IN"
+
+
 class TextVoiceRequest(BaseModel):
     """Text phrase payload for testing example phrases or typed fallback."""
 

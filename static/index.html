@@ -575,6 +575,44 @@
       </p>
     </section>
 
+    <!-- Ask Your Ledger (Natural-Language Grounded Queries) -->
+    <section id="ask-ledger-section" aria-labelledby="ask-ledger-heading" class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 space-y-3">
+      <div>
+        <h2 id="ask-ledger-heading" class="text-lg font-extrabold text-zinc-900">Ask Your Khata</h2>
+        <p class="text-xs font-medium text-zinc-600">Ask by text or voice: e.g. “Sabse zyada udhaar kisne liya?”</p>
+      </div>
+      <form id="ask-ledger-form" class="flex flex-wrap gap-2">
+        <label for="ask-ledger-input" class="visually-hidden">Ask a question about your ledger</label>
+        <input
+          id="ask-ledger-input"
+          type="text"
+          maxlength="500"
+          placeholder="Sabse zyada udhaar kisne liya?"
+          class="flex-1 min-w-[200px] min-h-[44px] px-3.5 py-2 rounded-xl border border-stone-400 bg-white text-sm text-zinc-900 placeholder:text-zinc-500"
+        >
+        <button
+          type="button"
+          id="ask-ledger-mic-btn"
+          aria-pressed="false"
+          aria-label="Ask ledger with voice"
+          class="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#C2410C] bg-orange-50 hover:bg-orange-100 text-[#9A3412] text-xs font-extrabold"
+        >
+          Speak Question
+        </button>
+        <button
+          type="submit"
+          id="ask-ledger-submit-btn"
+          class="min-h-[44px] px-4 py-2 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white text-xs font-extrabold shadow-xs"
+        >
+          Ask
+        </button>
+      </form>
+      <div id="ask-ledger-answer" hidden class="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 space-y-1">
+        <p id="ask-ledger-reply" class="text-sm font-bold text-emerald-950"></p>
+        <p id="ask-ledger-fn-badge" class="text-[11px] font-semibold text-emerald-900"></p>
+      </div>
+    </section>
+
     <!-- Settings Panel Section (#settings) -->
     <section id="settings-section" aria-labelledby="settings-heading" hidden class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 space-y-4">
       <div>

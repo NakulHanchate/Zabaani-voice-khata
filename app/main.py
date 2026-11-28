@@ -48,11 +48,14 @@ from app.db import (
     update_transaction_amount,
 )
 from app.gemini_service import (
+    answer_ledger_question,
     extract_from_audio,
     extract_from_text,
     extract_import_from_photo,
 )
 from app.models import (
+    AskLedgerResponse,
+    AskRequest,
     CustomerLedgerOut,
     DailySummaryOut,
     ExtractedItem,
@@ -1092,3 +1095,117 @@ async def commit_photo_import(payload: ImportCommitRequest) -> dict[str, object]
         "customers": imported_customers,
         "total_receivable": latest_total_receivable,
     }
+
+
+@app.post("/api/ask", response_model=AskLedgerResponse)
+async def ask_ledger(
+    request: Request,
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
+) -> AskLedgerResponse:
+    """Answer natural-language khata questions via allow-listed read-only Gemini tool calls."""
+    key_ready = is_api_key_configured(x_gemini_api_key)
+    demo = is_demo_mode()
+    if not key_ready and not demo:
+        return AskLedgerResponse(
+            ok=False,
+            status="key_not_set",
+            message="key not set",
+            api_key_configured=False,
+            demo_mode=False,
+        )
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    question_text = ""
+    audio_bytes: bytes | None = None
+    audio_mime: str | None = None
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        q_val = form.get("question")
+        if isinstance(q_val, str):
+            question_text = q_val.strip()
+        audio_file = form.get("audio")
+        if hasattr(audio_file, "read"):
+            raw = await audio_file.read(MAX_AUDIO_BYTES + 1)
+            if len(raw) > MAX_AUDIO_BYTES:
+                return AskLedgerResponse(
+                    ok=False,
+                    status="error",
+                    message="Audio question is too large (max 10 MB).",
+                    api_key_configured=key_ready,
+                    demo_mode=demo,
+                )
+            audio_bytes = bytes(raw)
+            audio_mime = getattr(audio_file, "content_type", None)
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="Invalid JSON request body.") from exc
+        parsed = AskRequest.model_validate(body)
+        question_text = parsed.question.strip()
+
+    if not question_text and not audio_bytes:
+        raise HTTPException(status_code=422, detail="Provide a question or audio recording.")
+
+    try:
+        ask_kwargs: dict[str, object] = {
+            "api_key_override": x_gemini_api_key,
+        }
+        if audio_bytes is not None:
+            ask_kwargs["audio_bytes"] = audio_bytes
+            ask_kwargs["mime_type"] = audio_mime
+        result = await _call_blocking_extractor(
+            answer_ledger_question,
+            question_text,
+            **ask_kwargs,
+        )
+    except ValueError as exc:
+        logger.warning("Ask ledger rejected unsafe/unknown query call: %s", exc)
+        return AskLedgerResponse(
+            ok=False,
+            status="error",
+            message=str(exc),
+            api_key_configured=key_ready,
+            demo_mode=demo,
+            question=question_text,
+        )
+    except RuntimeError as exc:
+        if "key not set" in str(exc).lower():
+            return AskLedgerResponse(
+                ok=False,
+                status="key_not_set",
+                message="key not set",
+                api_key_configured=False,
+                demo_mode=demo,
+            )
+        return AskLedgerResponse(
+            ok=False,
+            status="error",
+            message="Could not query ledger right now.",
+            api_key_configured=key_ready,
+            demo_mode=demo,
+            question=question_text,
+        )
+    except genai_errors.APIError as exc:
+        return AskLedgerResponse(
+            ok=False,
+            status="error",
+            message=_classify_gemini_error(exc),
+            api_key_configured=key_ready,
+            demo_mode=demo,
+            question=question_text,
+        )
+
+    return AskLedgerResponse(
+        ok=True,
+        status="success",
+        message=str(result.get("spoken_reply", "")),
+        api_key_configured=key_ready,
+        demo_mode=demo,
+        question=str(result.get("question", question_text)),
+        function_name=str(result.get("function_name", "")),
+        data=result.get("data"),
+        spoken_reply=str(result.get("spoken_reply", "")),
+        tts_locale=str(result.get("tts_locale", "hi-IN")),
+    )

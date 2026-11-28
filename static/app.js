@@ -152,6 +152,14 @@ const els = {
   remindAllBtn: document.getElementById('remind-all-btn'),
   recoveryList: document.getElementById('recovery-list'),
   recoveryEmpty: document.getElementById('recovery-empty'),
+  askLedgerSection: document.getElementById('ask-ledger-section'),
+  askLedgerForm: document.getElementById('ask-ledger-form'),
+  askLedgerInput: document.getElementById('ask-ledger-input'),
+  askLedgerMicBtn: document.getElementById('ask-ledger-mic-btn'),
+  askLedgerSubmitBtn: document.getElementById('ask-ledger-submit-btn'),
+  askLedgerAnswer: document.getElementById('ask-ledger-answer'),
+  askLedgerReply: document.getElementById('ask-ledger-reply'),
+  askLedgerFnBadge: document.getElementById('ask-ledger-fn-badge'),
   photoImportForm: document.getElementById('photo-import-form'),
   photoImportInput: document.getElementById('photo-import-input'),
   scanPhotoBtn: document.getElementById('scan-photo-btn'),
@@ -1401,6 +1409,7 @@ function applyHashRoute(announceChange = false) {
     if (els.resultSection) els.resultSection.hidden = true;
     if (els.ledgerSection) els.ledgerSection.hidden = true;
     if (els.recoverySection) els.recoverySection.hidden = true;
+    if (els.askLedgerSection) els.askLedgerSection.hidden = true;
     if (els.settingsSection) els.settingsSection.hidden = true;
     return;
   }
@@ -1426,6 +1435,7 @@ function applyHashRoute(announceChange = false) {
   }
   if (els.ledgerSection) els.ledgerSection.hidden = !(showHome || route === 'khata');
   if (els.recoverySection) els.recoverySection.hidden = !(showHome || route === 'reports');
+  if (els.askLedgerSection) els.askLedgerSection.hidden = !(showHome || route === 'reports');
   if (els.settingsSection) els.settingsSection.hidden = route !== 'settings';
 
   if (announceChange) {
@@ -1874,6 +1884,102 @@ if (els.confirmPhotoImportBtn) {
       showFeedback(err.message || 'Could not commit imported rows.');
     } finally {
       els.confirmPhotoImportBtn.disabled = false;
+    }
+  });
+}
+
+function handleAskResponse(res) {
+  if (res.status === 'key_not_set') {
+    showFeedback('Gemini API key not set — add GEMINI_API_KEY in settings to ask your khata.');
+    return;
+  }
+  if (!res.ok) {
+    showFeedback(res.message || 'Could not answer your question.');
+    return;
+  }
+  if (els.askLedgerReply) els.askLedgerReply.textContent = res.spoken_reply || res.message || '';
+  if (els.askLedgerFnBadge) {
+    els.askLedgerFnBadge.textContent = res.function_name ? `Grounded via ${res.function_name}` : 'Grounded ledger query';
+  }
+  if (els.askLedgerAnswer) els.askLedgerAnswer.hidden = false;
+  speakText(res.spoken_reply || '', res.tts_locale || 'hi-IN');
+  announce(res.spoken_reply || 'Ledger answer ready.');
+}
+
+if (els.askLedgerForm) {
+  els.askLedgerForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const question = (els.askLedgerInput?.value || '').trim();
+    if (!question) {
+      els.askLedgerInput?.focus();
+      return;
+    }
+    hideFeedback();
+    if (els.askLedgerSubmitBtn) els.askLedgerSubmitBtn.disabled = true;
+    try {
+      const res = await fetchJson('/api/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question }),
+      }, 30_000);
+      handleAskResponse(res);
+    } catch (err) {
+      showFeedback(err.message || 'Could not query khata.');
+    } finally {
+      if (els.askLedgerSubmitBtn) els.askLedgerSubmitBtn.disabled = false;
+    }
+  });
+}
+
+let askRecorder = null;
+let askStream = null;
+let askChunks = [];
+
+if (els.askLedgerMicBtn) {
+  els.askLedgerMicBtn.addEventListener('click', async () => {
+    if (askRecorder && askRecorder.state === 'recording') {
+      askRecorder.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showFeedback('Voice question recording unavailable in this browser. Type your question above.');
+      return;
+    }
+    unlockSpeechSynthesis();
+    try {
+      askStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = pickSupportedMimeType();
+      askChunks = [];
+      askRecorder = mimeType ? new MediaRecorder(askStream, { mimeType }) : new MediaRecorder(askStream);
+      askRecorder.addEventListener('dataavailable', (evt) => {
+        if (evt.data && evt.data.size > 0) askChunks.push(evt.data);
+      });
+      askRecorder.addEventListener('stop', async () => {
+        if (askStream) {
+          for (const track of askStream.getTracks()) track.stop();
+          askStream = null;
+        }
+        els.askLedgerMicBtn.setAttribute('aria-pressed', 'false');
+        els.askLedgerMicBtn.textContent = 'Speak Question';
+        const effectiveMime = askRecorder?.mimeType || mimeType || 'audio/webm';
+        const blob = new Blob(askChunks, { type: effectiveMime });
+        askRecorder = null;
+        if (blob.size > 0) {
+          try {
+            const fd = new FormData();
+            fd.append('audio', blob, 'ask.webm');
+            const res = await fetchJson('/api/ask', { method: 'POST', body: fd }, 35_000);
+            handleAskResponse(res);
+          } catch (err) {
+            showFeedback(err.message || 'Voice question failed.');
+          }
+        }
+      });
+      askRecorder.start();
+      els.askLedgerMicBtn.setAttribute('aria-pressed', 'true');
+      els.askLedgerMicBtn.textContent = 'Stop Question';
+    } catch {
+      showFeedback('Microphone permission denied for voice question.');
     }
   });
 }

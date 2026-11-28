@@ -926,3 +926,101 @@ def get_recovery_list(
             total_8_30=paise_to_rupees(total_8_30_paise),
             total_30_plus=paise_to_rupees(total_30_plus_paise),
         )
+
+
+def query_top_debtors(limit: int = 5, db_path: Path | None = None) -> list[dict[str, object]]:
+    """Read-only allow-listed query: return top positive-balance debtors sorted by balance desc."""
+    safe_limit = max(1, min(int(limit), 20))
+    summary = get_ledger_summary(db_path=db_path)
+    positive = [c for c in summary.customers if c.balance > 0]
+    positive.sort(key=lambda c: (-rupees_to_paise(c.balance), c.name.lower()))
+    return [
+        {
+            "name": c.name,
+            "balance": c.balance,
+            "transaction_count": c.transaction_count,
+            "oldest_days": c.aging.oldest_days,
+        }
+        for c in positive[:safe_limit]
+    ]
+
+
+def query_customer_balance(name: str, db_path: Path | None = None) -> dict[str, object]:
+    """Read-only allow-listed query: look up exact or similar customer balances."""
+    cust = find_customer_by_name(name, db_path=db_path)
+    if cust is None:
+        suggestions = [c.name for c in find_similar_customers(name, threshold=0.8, db_path=db_path)]
+        return {"found": False, "name": clean_display_name(name) or name, "suggestions": suggestions}
+    return {
+        "found": True,
+        "name": cust.name,
+        "balance": cust.balance,
+        "total_credit": cust.total_credit,
+        "total_paid": cust.total_paid,
+        "transaction_count": cust.transaction_count,
+    }
+
+
+def query_total_credit(period: str = "today", db_path: Path | None = None) -> dict[str, object]:
+    """Read-only allow-listed query: compute credit/payment totals over 'today', 'week', 'month', or 'all'."""
+    norm_period = (period or "today").strip().lower()
+    if norm_period not in {"today", "week", "month", "all"}:
+        norm_period = "today"
+
+    now_ist = datetime.now(_IST)
+    today_date = now_ist.date()
+    start_date = (
+        today_date
+        if norm_period == "today"
+        else today_date - timedelta(days=6)
+        if norm_period == "week"
+        else today_date - timedelta(days=29)
+        if norm_period == "month"
+        else None
+    )
+
+    credit_paise = 0
+    paid_paise = 0
+    credit_count = 0
+    payment_count = 0
+
+    with get_connection(db_path) as conn:
+        rows = conn.execute("SELECT tx_type, total_amount, created_at FROM transactions").fetchall()
+        for row in rows:
+            tx_date = _parse_iso_utc(row["created_at"]).astimezone(_IST).date()
+            if start_date is not None and tx_date < start_date:
+                continue
+            amt = int(row["total_amount"])
+            if row["tx_type"] == "credit":
+                credit_paise += amt
+                credit_count += 1
+            else:
+                paid_paise += amt
+                payment_count += 1
+
+    return {
+        "period": norm_period,
+        "total_credit": paise_to_rupees(credit_paise),
+        "total_paid": paise_to_rupees(paid_paise),
+        "credit_count": credit_count,
+        "payment_count": payment_count,
+        "total_receivable": get_total_receivable(db_path=db_path),
+    }
+
+
+def query_overdue_customers(days: int = 7, db_path: Path | None = None) -> list[dict[str, object]]:
+    """Read-only allow-listed query: customers with unpaid balance older than >= days."""
+    min_days = max(0, int(days))
+    rec = get_recovery_list(db_path=db_path)
+    return [
+        {
+            "name": item.name,
+            "balance": item.balance,
+            "oldest_days": item.oldest_days,
+            "days_0_7": item.aging.days_0_7,
+            "days_8_30": item.aging.days_8_30,
+            "days_30_plus": item.aging.days_30_plus,
+        }
+        for item in rec.items
+        if item.oldest_days >= min_days
+    ]

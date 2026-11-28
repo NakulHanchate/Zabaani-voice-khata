@@ -10,6 +10,12 @@ from google import genai
 from google.genai import types
 
 from app.config import get_gemini_model, is_demo_mode, is_valid_api_key, resolve_gemini_api_key
+from app.db import (
+    query_customer_balance,
+    query_overdue_customers,
+    query_top_debtors,
+    query_total_credit,
+)
 from app.models import (
     ExtractedItem,
     ImportExtraction,
@@ -17,6 +23,7 @@ from app.models import (
     ImportedEntry,
     VoiceExtraction,
 )
+from app.whatsapp import format_inr
 
 _DEMO_FIXTURES_PATH = Path(__file__).resolve().parent.parent / "static" / "demo" / "fixtures.json"
 
@@ -316,3 +323,204 @@ def extract_import_from_photo(
     if not raw_text:
         raise ValueError("Gemini returned an empty vision response.")
     return ImportExtraction.model_validate_json(raw_text)
+
+
+_ALLOWED_ASK_TOOLS = {
+    "top_debtors",
+    "customer_balance",
+    "total_credit",
+    "overdue_customers",
+}
+
+
+def execute_allowed_ledger_tool(name: str, args: dict[str, object] | None = None) -> object:
+    """Strictly execute only allow-listed read-only ledger queries (never raw SQL)."""
+    fn_name = (name or "").strip()
+    if fn_name not in _ALLOWED_ASK_TOOLS:
+        raise ValueError(f"Unsupported or unsafe ledger tool requested: {fn_name!r}")
+
+    safe_args = args or {}
+    if fn_name == "top_debtors":
+        raw_limit = safe_args.get("limit", 5)
+        return query_top_debtors(limit=int(raw_limit) if raw_limit is not None else 5)
+    if fn_name == "customer_balance":
+        return query_customer_balance(name=str(safe_args.get("name", "") or ""))
+    if fn_name == "total_credit":
+        return query_total_credit(period=str(safe_args.get("period", "today") or "today"))
+    raw_days = safe_args.get("days", 7)
+    return query_overdue_customers(days=int(raw_days) if raw_days is not None else 7)
+
+
+def _format_grounded_ask_reply(fn_name: str, args: dict[str, object], result: object) -> str:
+    """Turn deterministic query results into a short natural spoken reply."""
+    if fn_name == "top_debtors":
+        rows = result if isinstance(result, list) else []
+        if not rows:
+            return "Abhi kisi bhi grahak ka udhaar baaki nahi hai."
+        first = rows[0]
+        parts = [f"{r['name']} ({format_inr(float(r['balance']))})" for r in rows[:3]]
+        return f"Sabse zyada udhaar {first['name']} ka {format_inr(float(first['balance']))} hai. Top: {', '.join(parts)}."
+
+    if fn_name == "customer_balance":
+        data = result if isinstance(result, dict) else {}
+        if data.get("found"):
+            bal = float(data.get("balance", 0.0))
+            return f"{data['name']} ka kul baaki {format_inr(bal)} hai."
+        suggestions = data.get("suggestions") or []
+        if suggestions:
+            return f"{data.get('name', 'Customer')} ka exact khata nahi mila. Kya aapka matlab {', '.join(suggestions)} hai?"
+        return f"{data.get('name', 'Customer')} ka koi khata abhi nahi mila."
+
+    if fn_name == "total_credit":
+        data = result if isinstance(result, dict) else {}
+        period = data.get("period", "today")
+        credit_s = format_inr(float(data.get("total_credit", 0.0)))
+        paid_s = format_inr(float(data.get("total_paid", 0.0)))
+        rec_s = format_inr(float(data.get("total_receivable", 0.0)))
+        return f"Period ({period}) mein {credit_s} udhaar aur {paid_s} jama hua. Kul baaki {rec_s} hai."
+
+    rows = result if isinstance(result, list) else []
+    min_days = args.get("days", 7)
+    if not rows:
+        return f"{min_days} din se zyada purana koi baaki udhaar nahi hai."
+    top = rows[0]
+    return f"{len(rows)} grahak {min_days}+ din se baaki hain; sabse pehle {top['name']} ({format_inr(float(top['balance']))}, {top['oldest_days']} din)."
+
+
+def _demo_ask_route(question: str) -> tuple[str, dict[str, object]]:
+    q = (question or "").lower()
+    if any(k in q for k in ("zyada", "sabse", "top", "most", "highest", "kisne")):
+        return "top_debtors", {"limit": 5}
+    if any(k in q for k in ("overdue", "purana", "days", "din")):
+        return "overdue_customers", {"days": 7}
+    if any(k in q for k in ("total", "aaj", "today", "week", "month", "hafta", "mahina")):
+        period = "week" if ("week" in q or "hafta" in q) else ("month" if ("month" in q or "mahina" in q) else "today")
+        return "total_credit", {"period": period}
+    # Check if any known token appears, default top_debtors
+    words = [w.strip("?,.!") for w in question.split() if len(w.strip("?,.!")) >= 3]
+    for w in words:
+        if w.lower() not in {"how", "much", "what", "who", "owes", "kitna", "baaki", "hai", "balance"}:
+            return "customer_balance", {"name": w}
+    return "top_debtors", {"limit": 5}
+
+
+def _ask_function_declarations() -> list[types.FunctionDeclaration]:
+    return [
+        types.FunctionDeclaration(
+            name="top_debtors",
+            description="Return top customers ranked by highest pending credit balance.",
+            parameters_json_schema={
+                "type": "object",
+                "properties": {"limit": {"type": "integer", "description": "Max customers to return (1-20)"}},
+            },
+        ),
+        types.FunctionDeclaration(
+            name="customer_balance",
+            description="Look up a customer's current balance and totals by name.",
+            parameters_json_schema={
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Customer name"}},
+                "required": ["name"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="total_credit",
+            description="Get total credit given and payments collected in period 'today', 'week', 'month', or 'all'.",
+            parameters_json_schema={
+                "type": "object",
+                "properties": {"period": {"type": "string", "enum": ["today", "week", "month", "all"]}},
+            },
+        ),
+        types.FunctionDeclaration(
+            name="overdue_customers",
+            description="List customers with unpaid credit older than or equal to a threshold in days.",
+            parameters_json_schema={
+                "type": "object",
+                "properties": {"days": {"type": "integer", "description": "Minimum overdue age in days"}},
+            },
+        ),
+    ]
+
+
+def answer_ledger_question(
+    question: str = "",
+    *,
+    audio_bytes: bytes | None = None,
+    mime_type: str | None = None,
+    api_key_override: str | None = None,
+) -> dict[str, object]:
+    """Answer natural-language ledger queries using ONLY allow-listed read-only functions."""
+    if is_demo_mode():
+        effective_q = question.strip() or "Sabse zyada udhaar kisne liya?"
+        fn_name, fn_args = _demo_ask_route(effective_q)
+        data = execute_allowed_ledger_tool(fn_name, fn_args)
+        return {
+            "question": effective_q,
+            "function_name": fn_name,
+            "data": data,
+            "spoken_reply": _format_grounded_ask_reply(fn_name, fn_args, data),
+            "tts_locale": "hi-IN",
+        }
+
+    api_key = resolve_gemini_api_key(api_key_override)
+    if not is_valid_api_key(api_key):
+        raise RuntimeError("key not set")
+
+    client = genai.Client(api_key=api_key)
+    contents: list[object] = []
+    if audio_bytes:
+        contents.append(types.Part.from_bytes(data=audio_bytes, mime_type=normalize_audio_mime_type(mime_type)))
+        contents.append("Listen to this shopkeeper's ledger question and call the best read-only query tool.")
+    else:
+        contents.append(question.strip())
+
+    tool = types.Tool(function_declarations=_ask_function_declarations())
+    response = client.models.generate_content(
+        model=get_gemini_model(),
+        contents=contents,
+        config=types.GenerateContentConfig(
+            system_instruction=(
+                "You answer shopkeeper khata ledger questions strictly by calling one of the provided "
+                "read-only functions (top_debtors, customer_balance, total_credit, overdue_customers). "
+                "Never output SQL."
+            ),
+            tools=[tool],
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            temperature=0.0,
+        ),
+    )
+
+    function_calls = list(getattr(response, "function_calls", None) or [])
+    if not function_calls:
+        # Check candidate parts if SDK wrapper omitted top-level function_calls
+        for cand in getattr(response, "candidates", None) or []:
+            content = getattr(cand, "content", None)
+            for part in getattr(content, "parts", None) or []:
+                fc = getattr(part, "function_call", None)
+                if fc is not None:
+                    function_calls.append(fc)
+
+    if not function_calls:
+        fn_name, fn_args = _demo_ask_route(question or "")
+        data = execute_allowed_ledger_tool(fn_name, fn_args)
+        reply = (getattr(response, "text", None) or "").strip() or _format_grounded_ask_reply(fn_name, fn_args, data)
+        return {
+            "question": question.strip(),
+            "function_name": fn_name,
+            "data": data,
+            "spoken_reply": reply,
+            "tts_locale": "hi-IN",
+        }
+
+    first_call = function_calls[0]
+    fn_name = str(getattr(first_call, "name", "") or "").strip()
+    raw_args = getattr(first_call, "args", None) or {}
+    fn_args = dict(raw_args) if isinstance(raw_args, dict) else {}
+    data = execute_allowed_ledger_tool(fn_name, fn_args)
+    return {
+        "question": question.strip() or "(voice question)",
+        "function_name": fn_name,
+        "data": data,
+        "spoken_reply": _format_grounded_ask_reply(fn_name, fn_args, data),
+        "tts_locale": "hi-IN",
+    }

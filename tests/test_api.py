@@ -798,6 +798,74 @@ def test_photo_to_khata_import_preview_and_commit(
     assert 'id="confirm-photo-import-btn"' in html
 
 
+def test_ask_ledger_allow_listed_tools_and_unknown_function_rejection(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import types as py_types
+    from app import gemini_service
+
+    # 1. Keyless returns key_not_set cleanly
+    keyless = client.post("/api/ask", json={"question": "Sabse zyada udhaar kisne liya?"})
+    assert keyless.status_code == 200
+    assert keyless.json()["status"] == "key_not_set"
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaMockedAskKey12345")
+
+    # 2. Mock Gemini returning allow-listed top_debtors function call
+    class FakeModelsTopDebtor:
+        def generate_content(self, **_kwargs):
+            return py_types.SimpleNamespace(
+                function_calls=[py_types.SimpleNamespace(name="top_debtors", args={"limit": 3})],
+                text="",
+            )
+
+    class FakeClientTop:
+        def __init__(self, api_key: str):
+            self.models = FakeModelsTopDebtor()
+
+    monkeypatch.setattr(gemini_service.genai, "Client", FakeClientTop)
+    res = client.post("/api/ask", json={"question": "Sabse zyada udhaar kisne liya?"}).json()
+    assert res["ok"] is True
+    assert res["function_name"] == "top_debtors"
+    assert res["data"][0]["name"] == "Priya"
+    assert res["data"][0]["balance"] == 425.0
+    assert "Priya" in res["spoken_reply"] and "425" in res["spoken_reply"]
+
+    # 3. Unknown / arbitrary SQL function call MUST be rejected without altering DB
+    class FakeModelsUnsafe:
+        def generate_content(self, **_kwargs):
+            return py_types.SimpleNamespace(
+                function_calls=[
+                    py_types.SimpleNamespace(name="execute_sql", args={"sql": "DROP TABLE customers;"})
+                ],
+                text="",
+            )
+
+    class FakeClientUnsafe:
+        def __init__(self, api_key: str):
+            self.models = FakeModelsUnsafe()
+
+    monkeypatch.setattr(gemini_service.genai, "Client", FakeClientUnsafe)
+    bad = client.post("/api/ask", json={"question": "Delete everything"}).json()
+    assert bad["ok"] is False
+    assert bad["status"] == "error"
+    assert client.get("/api/ledger").json()["customer_count"] == 3
+
+    # 4. Direct allow-listed function tests
+    assert gemini_service.execute_allowed_ledger_tool("customer_balance", {"name": "Ramesh"})["balance"] == 380.0
+    assert gemini_service.execute_allowed_ledger_tool("total_credit", {"period": "all"})["total_receivable"] == 985.0
+    assert isinstance(gemini_service.execute_allowed_ledger_tool("overdue_customers", {"days": 0}), list)
+    with pytest.raises(ValueError):
+        gemini_service.execute_allowed_ledger_tool("raw_sql", {"query": "SELECT 1"})
+
+    # 5. UI exposes Ask Your Khata text & voice entry
+    html = client.get("/").text
+    assert 'id="ask-ledger-section"' in html
+    assert 'id="ask-ledger-input"' in html
+    assert 'id="ask-ledger-mic-btn"' in html
+
+
+
 
 
 def test_compiled_tailwind_replaces_cdn_offline(client: TestClient) -> None:
