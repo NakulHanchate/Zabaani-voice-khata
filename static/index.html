@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#C2410C">
+  <meta name="theme-color" content="#1C1917" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <script>
     try {
@@ -17,9 +18,9 @@
       }
     } catch {}
   </script>
-  <title>Zabaani — Voice-First Digital Khata &amp; Bill Generator</title>
+  <title>Zabaani · ज़बानी — Voice-First Digital Khata &amp; Bill Generator</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23C2410C'%3E%3Crect width='24' height='24' rx='6'/%3E%3Cpath d='M12 6v12M6 12h12' stroke='white' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="/static/icons/logo.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -155,16 +156,19 @@
   <!-- Top App Bar -->
   <header class="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-300 shadow-xs">
     <div class="max-w-3xl mx-auto px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-      <div class="flex items-center gap-2 min-w-0">
-        <div class="w-10 h-10 rounded-xl bg-[#C2410C] text-white flex items-center justify-center shadow-xs" aria-hidden="true">
-          <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
-            <path d="M12 7v5"/>
-            <path d="M9.5 9.5h5"/>
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div id="zabaani-brand-mark" class="w-10 h-10 rounded-xl bg-[#C2410C] text-white flex items-center justify-center shadow-xs shrink-0 overflow-hidden" aria-hidden="true">
+          <svg viewBox="0 0 32 32" class="w-9 h-9" fill="none">
+            <rect x="6" y="6" width="16" height="20" rx="3" stroke="#FFFFFF" stroke-width="2" fill="#9A3412"/>
+            <line x1="10" y1="6" x2="10" y2="26" stroke="#FDE68A" stroke-width="2"/>
+            <path d="M14 14v4M17.5 11.5v9M21 13.5v5M24.5 15v2" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/>
           </svg>
         </div>
         <div>
-          <h1 class="text-xl font-extrabold tracking-tight text-zinc-900 leading-tight">Zabaani</h1>
+          <h1 class="text-xl font-extrabold tracking-tight text-zinc-900 leading-tight flex items-center gap-1.5">
+            <span>Zabaani</span>
+            <span lang="hi" class="text-base font-bold text-[#9A3412]">ज़बानी</span>
+          </h1>
           <p class="text-xs font-medium text-zinc-600">Bolo aur Bill Banao · Digital Khata</p>
         </div>
       </div>

@@ -1289,6 +1289,19 @@ def test_handsfree_feature_flag_off_by_default_and_gated_when_enabled(
     assert ".innerHTML" not in js
 
 
+def test_branding_logo_devanagari_wordmark_and_theme_colors(client: TestClient) -> None:
+    html = client.get("/").text
+    logo = client.get("/static/icons/logo.svg")
+    manifest = client.get("/manifest.webmanifest").json()
+    assert logo.status_code == 200 and "#C2410C" in logo.text
+    assert 'id="zabaani-brand-mark"' in html
+    assert 'lang="hi"' in html and "ज़बानी" in html
+    assert '<meta name="theme-color" content="#C2410C">' in html
+    assert "/static/icons/logo.svg" in html
+    assert manifest["theme_color"] == "#C2410C"
+    assert any(icon["sizes"] == "192x192" for icon in manifest["icons"])
+
+
 
 
 

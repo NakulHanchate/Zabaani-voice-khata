@@ -13,6 +13,7 @@ const APP_SHELL_URLS = [
   '/static/qr.js',
   '/static/vendor/qrcode.mjs',
   '/static/vendor/qrcode_UTF8.mjs',
+  '/static/icons/logo.svg',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
 ];
