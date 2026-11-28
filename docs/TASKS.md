@@ -1,0 +1,38 @@
+# Zabaani Execution Tracker (34 Tasks)
+
+| Order | Task | Priority | Category | Status | Agent Notes |
+| ---: | :--- | :--- | :--- | :--- | :--- |
+| 1 | Task 1: Verify UPI QR scans; replace encoder if not | P0 | A Stabilize | done | Vendored MIT `qrcode-generator` v2.0.4 into `static/vendor/` after `jsQR` failed Version 7+ (114B+ `tn`/`tr` payloads) on custom encoder; kept `createQrSvgElement(text, label)`; `jsQR` + pure-Python `tests/test_qr.py` decoded all URLs cleanly. |
+| 2 | Task 2: Stop Gemini calls blocking the event loop | P0 | A Stabilize | pending | |
+| 3 | Task 3: Fuzzy customer-name matching with confirmation | P0 | A Stabilize | pending | |
+| 4 | Task 4: Confirm before deleting a customer | P0 | A Stabilize | pending | |
+| 5 | Task 5: Store money as integer paise | P0 | A Stabilize | pending | |
+| 6 | Task 8: Keep the database and secrets out of git | P0 | A Stabilize | pending | |
+| 7 | Task 11: Smart recovery: overdue aging and chase list | P0 | B Features | pending | Depends on 5 |
+| 8 | Task 21: Mobile layout: bottom nav and central mic | P0 | C UI | pending | |
+| 9 | Task 31: Demo mode with offline fixtures | P0 | D Demo | pending | |
+| 10 | Task 6: Compile Tailwind; remove the CDN script | P1 | A Stabilize | pending | |
+| 11 | Task 7: Optional PIN lock | P1 | A Stabilize | pending | |
+| 12 | Task 9: Photo-to-khata import | P1 | B Features | pending | Depends on 1,2,3,5 |
+| 13 | Task 10: Ask your ledger (natural-language queries) | P1 | B Features | pending | Depends on 2,5 |
+| 14 | Task 12: Item price memory | P1 | B Features | pending | Depends on 5 |
+| 15 | Task 13: Offline-first PWA | P1 | B Features | pending | Depends on 6 |
+| 16 | Task 14: More languages (ta, te, mr, bn) | P1 | B Features | pending | |
+| 17 | Task 15: Per-customer credit limits | P1 | B Features | pending | Depends on 5 |
+| 18 | Task 16: Voice correction of the last entry | P1 | B Features | pending | |
+| 19 | Task 20: Weekly spoken summary | P2 | B Features | pending | Depends on 5 (needed by Task 22) |
+| 20 | Task 22: Dashboard: KPI cards, 7-day chart, top debtors | P0 | C UI | pending | Depends on 20, 21 |
+| 21 | Task 24: Replace emoji with one SVG icon set | P1 | C UI | pending | Needed by Task 28 |
+| 22 | Task 23: Customer cards: avatars and status chips | P1 | C UI | pending | Depends on 11, 15 |
+| 23 | Task 25: Typography: Inter + Noto Devanagari/Kannada | P1 | C UI | pending | |
+| 24 | Task 26: Skeletons, toasts with Undo, empty states | P1 | C UI | pending | |
+| 25 | Task 28: Dark mode and large-text toggle | P1 | C UI | pending | Depends on 24 |
+| 26 | Task 17: Statements and export | P2 | B Features | pending | Depends on 5 |
+| 27 | Task 18: UPI note (tn) and reference (tr) parameters | P2 | B Features | pending | Depends on 1 |
+| 28 | Task 19: Hands-free mode (experimental, flagged) | P2 | B Features | pending | Depends on 2 |
+| 29 | Task 27: Branding: logo, wordmark, theme colour | P2 | C UI | pending | |
+| 30 | Task 29: Animate extracted items into the bill | P2 | C UI | pending | |
+| 31 | Task 30: 90-second demo script | P0 | D Demo | pending | Depends on 9 |
+| 32 | Task 32: Latency and noisy-audio benchmark | P1 | D Demo | pending | Depends on 2 |
+| 33 | Task 33: Pitch document | P1 | D Demo | pending | |
+| 34 | Task 34: Tests, README and final regression | P0 | D Demo | pending | Depends on 1-33 |
