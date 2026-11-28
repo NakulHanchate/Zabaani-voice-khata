@@ -32,8 +32,10 @@ def build_upi_payment_url(
     amount: float,
     upi_id: str | None = None,
     shop_name: str | None = None,
+    tn: str = "",
+    tr: str = "",
 ) -> str:
-    """Build a standard upi://pay deep link for pending balances."""
+    """Build a standard upi://pay deep link for pending balances with optional note (tn) and ref (tr)."""
     dec = _round_display_decimal(float(amount))
     if dec <= 0:
         return ""
@@ -41,11 +43,18 @@ def build_upi_payment_url(
     resolved_shop = (shop_name or get_shop_name()).strip()
     if not resolved_upi:
         return ""
-    return (
+    url = (
         f"upi://pay?pa={quote(resolved_upi, safe='@._-')}"
         f"&pn={quote(resolved_shop, safe='')}"
         f"&am={_format_upi_amount(float(dec))}&cu=INR"
     )
+    cleaned_tn = " ".join((tn or "").strip().split())[:80]
+    if cleaned_tn:
+        url += f"&tn={quote(cleaned_tn, safe='')}"
+    cleaned_tr = "".join(ch for ch in (tr or "").strip() if ch.isalnum() or ch in "-_")[:35]
+    if cleaned_tr:
+        url += f"&tr={quote(cleaned_tr, safe='')}"
+    return url
 
 
 def build_whatsapp_message(

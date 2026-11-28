@@ -1358,6 +1358,8 @@ function buildCustomerCard(customer, openCustomerId) {
         amount: customer.balance,
         shopName: state.shopName,
         shopUpiId: state.shopUpiId,
+        transactionId: customer.transactions?.[0]?.id ?? null,
+        customerId: customer.id,
       });
     });
     actionButtons.appendChild(qrBtn);
@@ -1977,16 +1979,31 @@ function openDeleteCustomerDialog(customer, triggerEl = null) {
   els.deleteCustomerDialog.showModal();
 }
 
-function openUpiQrDialog({ upiUrl, customerName, amount, shopName, shopUpiId }) {
+function enrichUpiUrlWithRef(upiUrl, customerName, transactionId = null, customerId = null) {
+  let enriched = String(upiUrl || '');
+  if (!enriched) return '';
+  if (customerName && !enriched.includes('&tn=')) {
+    const note = `${customerName} Khata`.trim().slice(0, 80);
+    enriched += `&tn=${encodeURIComponent(note)}`;
+  }
+  const refCode = transactionId ? `ZAB-${transactionId}` : (customerId ? `ZAB-C${customerId}` : '');
+  if (refCode && !enriched.includes('&tr=')) {
+    enriched += `&tr=${encodeURIComponent(refCode)}`;
+  }
+  return enriched;
+}
+
+function openUpiQrDialog({ upiUrl, customerName, amount, shopName, shopUpiId, transactionId = null, customerId = null }) {
   if (!upiUrl) return;
-  state.activeUpiUrl = upiUrl;
+  const resolvedUrl = enrichUpiUrlWithRef(upiUrl, customerName, transactionId, customerId);
+  state.activeUpiUrl = resolvedUrl;
   els.upiQrShopName.textContent = shopName || state.shopName;
   els.upiQrCustomer.textContent = customerName ? `Payment from ${customerName}` : 'Pending Balance';
   els.upiQrAmount.textContent = formatInr(amount);
   els.upiQrVpa.textContent = shopUpiId || state.shopUpiId;
-  els.upiQrDeepLink.href = upiUrl;
+  els.upiQrDeepLink.href = resolvedUrl;
 
-  const svg = createQrSvgElement(upiUrl, `UPI QR code for ${customerName || 'customer'} ${formatInr(amount)}`);
+  const svg = createQrSvgElement(resolvedUrl, `UPI QR code for ${customerName || 'customer'} ${formatInr(amount)}`);
   els.upiQrSvgContainer.replaceChildren(svg);
 
   clearTimeout(state.copyStatusTimerId);
@@ -2260,6 +2277,8 @@ els.resultUpiQrBtn.addEventListener('click', () => {
     amount: payload.customer?.balance ?? payload.total_amount,
     shopName: payload.shop_name || state.shopName,
     shopUpiId: payload.shop_upi_id || state.shopUpiId,
+    transactionId: payload.transaction?.id ?? null,
+    customerId: payload.customer?.id ?? null,
   });
 });
 

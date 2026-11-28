@@ -1265,7 +1265,11 @@ def get_recovery_list(
                     balance=balance_rs,
                     oldest_days=aging.oldest_days,
                 ),
-                upi_url=build_upi_payment_url(balance_rs),
+                upi_url=build_upi_payment_url(
+                    balance_rs,
+                    tn=f"{row['name']} Khata Balance",
+                    tr=f"ZAB-C{row['id']}",
+                ),
             )
             candidates.append((bal_p, priority_score, aging.oldest_days, item))
 

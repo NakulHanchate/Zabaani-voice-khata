@@ -183,6 +183,7 @@ def test_upi_qr_svg_renders_and_decodes_exact_urls(client: TestClient) -> None:
     payloads = [url for _, url in samples] + [
         "upi://pay?pa=zabaani.shop@upi&pn=Sharma%20Kirana%20Store&am=125.5&cu=INR",
         "upi://pay?pa=zabaani.shop@upi&pn=Sharma%20Kirana%20Store&am=99999&cu=INR&tn=Ramesh%20Khata%20Balance&tr=ZAB-123456",
+        build_upi_payment_url(425.0, tn="Priya Udhaar Khata", tr="ZAB-99"),
     ]
 
     with tempfile.TemporaryDirectory() as tmpdir:

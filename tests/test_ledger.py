@@ -116,6 +116,23 @@ def test_upi_payment_link_defaults_and_custom_shop_env(
     settled_wa = build_whatsapp_bill_url(customer_name="Priya", balance=0.0, transactions=[])
     assert "upi://pay" not in unquote(settled_wa.split("text=", 1)[1])
 
+    # Optional tn (note) and tr (unique ref) parameters preserve clean URL encoding
+    with_ref = build_upi_payment_url(
+        425.0,
+        upi_id="patel@okicici",
+        shop_name="Patel Mart",
+        tn="Ramesh Udhaar Khata",
+        tr="ZAB-42!",
+    )
+    assert (
+        with_ref
+        == "upi://pay?pa=patel@okicici&pn=Patel%20Mart&am=425&cu=INR&tn=Ramesh%20Udhaar%20Khata&tr=ZAB-42"
+    )
+    rec = client.get("/api/recovery").json()
+    assert rec["items"]
+    assert "&tn=" in rec["items"][0]["upi_url"]
+    assert "&tr=ZAB-C" in rec["items"][0]["upi_url"]
+
 
 def test_find_similar_customers_and_honorific_exact_match(client: TestClient) -> None:
     exact = find_customer_by_name("Ramesh ji")
