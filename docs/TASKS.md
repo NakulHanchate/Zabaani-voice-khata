@@ -18,7 +18,7 @@
 | 14 | Task 12: Item price memory | P1 | B Features | done | Depends on 5; added `item_prices` table + `price_source` column (`schema_version=3` with v2 backfill), quantity parser scaling `kg`/`g`/`liter`/`ml`/exact unparseable fallback, `price=0` fill tagging `'remembered'` in UI & API + inline editability, and unit/API tests. |
 | 15 | Task 13: Offline-first PWA | P1 | B Features | done | Depends on 6; added `static/manifest.webmanifest` + 192/512 PNG icons, root-scoped `/sw.js` caching app shell & last `GET /api/ledger`, IndexedDB offline audio queue with `'online'` replay inside `try/catch`, Offline badge, and PWA tests. |
 | 16 | Task 14: More languages (ta, te, mr, bn) | P1 | B Features | done | Extended `VoiceExtraction` Literals & system prompt for `ta`/`ta-IN`, `te`/`te-IN`, `mr`/`mr-IN`, `bn`/`bn-IN`, added balance/note/summary reply templates without altering existing languages, updated header & JS language badges, and added tests. |
-| 17 | Task 15: Per-customer credit limits | P1 | B Features | pending | Depends on 5 |
+| 17 | Task 15: Per-customer credit limits | P1 | B Features | done | Depends on 5; added `customers.credit_limit` (`INTEGER` paise, nullable, `schema_version=4`), `DEFAULT_CREDIT_LIMIT` fallback, `PATCH /api/customers/{id}`, non-blocking `limit_warning` + spoken warning on over-limit credit, 80% `'Near limit'` card chip + limit input UI, and tests. |
 | 18 | Task 16: Voice correction of the last entry | P1 | B Features | pending | |
 | 19 | Task 20: Weekly spoken summary | P2 | B Features | pending | Depends on 5 (needed by Task 22) |
 | 20 | Task 22: Dashboard: KPI cards, 7-day chart, top debtors | P0 | C UI | pending | Depends on 20, 21 |

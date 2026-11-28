@@ -130,3 +130,15 @@ def is_pin_enabled() -> bool:
 def get_session_secret() -> str:
     """Return optional SESSION_SECRET used to sign PIN auth cookies."""
     return _get_optional_setting("SESSION_SECRET", "")
+
+
+def get_default_credit_limit() -> float | None:
+    """Return optional global default customer credit limit in INR (DEFAULT_CREDIT_LIMIT)."""
+    raw = _get_optional_setting("DEFAULT_CREDIT_LIMIT", "")
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+        return val if val > 0 else None
+    except ValueError:
+        return None

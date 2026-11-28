@@ -116,6 +116,7 @@ const els = {
   resultEditCancelBtn: document.getElementById('result-edit-cancel-btn'),
   resultTranscript: document.getElementById('result-transcript'),
   resultNoiseTip: document.getElementById('result-noise-tip'),
+  resultLimitWarning: document.getElementById('result-limit-warning'),
   resultSuggestionsContainer: document.getElementById('result-suggestions-container'),
   resultSuggestionsPrompt: document.getElementById('result-suggestions-prompt'),
   resultSuggestionsList: document.getElementById('result-suggestions-list'),
@@ -871,6 +872,15 @@ function renderResultCard(payload) {
   const showConfirmNew = Boolean(payload.can_confirm_new && payload.customer_name);
   els.resultNoiseTip.hidden = payload.status !== 'needs_clarification' || suggestions.length > 0;
   els.resultReply.textContent = payload.spoken_reply || payload.message || '';
+  if (els.resultLimitWarning) {
+    if (payload.limit_warning) {
+      els.resultLimitWarning.textContent = payload.limit_warning;
+      els.resultLimitWarning.hidden = false;
+    } else {
+      els.resultLimitWarning.hidden = true;
+      els.resultLimitWarning.textContent = '';
+    }
+  }
 
   if (els.resultSuggestionsContainer && els.resultSuggestionsList) {
     if (!payload.ok && (suggestions.length > 0 || showConfirmNew)) {
@@ -1101,6 +1111,13 @@ function buildCustomerCard(customer, openCustomerId) {
 
   leftWrap.append(nameSpan, countSpan);
 
+  if (customer.near_limit) {
+    const limitChip = document.createElement('span');
+    limitChip.className = 'near-limit-chip px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-extrabold';
+    limitChip.textContent = 'Near limit';
+    leftWrap.appendChild(limitChip);
+  }
+
   const balancePill = buildBalancePill(customer.balance);
   summary.append(leftWrap, balancePill);
 
@@ -1162,6 +1179,60 @@ function buildCustomerCard(customer, openCustomerId) {
 
   actionBar.append(statsText, actionButtons);
   body.appendChild(actionBar);
+
+  // Per-customer credit limit setter
+  const limitForm = document.createElement('form');
+  limitForm.className = 'flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-stone-50 px-3 py-2';
+  const limitLabel = document.createElement('label');
+  const limitInputId = `credit-limit-${customer.id}`;
+  limitLabel.htmlFor = limitInputId;
+  limitLabel.className = 'text-xs font-bold text-zinc-700';
+  limitLabel.textContent = customer.credit_limit
+    ? `Credit Limit: ${formatInr(customer.credit_limit)}`
+    : 'Credit Limit (₹ optional):';
+
+  const limitControls = document.createElement('div');
+  limitControls.className = 'flex items-center gap-2';
+  const limitInput = document.createElement('input');
+  limitInput.id = limitInputId;
+  limitInput.type = 'number';
+  limitInput.min = '0';
+  limitInput.step = '1';
+  limitInput.placeholder = 'No limit';
+  limitInput.value = customer.credit_limit ? String(customer.credit_limit) : '';
+  limitInput.className = 'w-28 min-h-[44px] px-2.5 py-1 rounded-xl border border-stone-300 bg-white text-xs font-bold text-zinc-900 tabular-nums';
+
+  const saveLimitBtn = document.createElement('button');
+  saveLimitBtn.type = 'submit';
+  saveLimitBtn.textContent = 'Set Limit';
+  saveLimitBtn.className = 'min-h-[44px] px-3 py-1 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-zinc-900';
+
+  limitControls.append(limitInput, saveLimitBtn);
+  limitForm.append(limitLabel, limitControls);
+  limitForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const rawVal = limitInput.value.trim();
+    const parsedVal = rawVal === '' ? null : Number(rawVal);
+    if (parsedVal !== null && (!Number.isFinite(parsedVal) || parsedVal < 0)) {
+      showFeedback('Credit limit must be zero or positive.');
+      return;
+    }
+    saveLimitBtn.disabled = true;
+    try {
+      await fetchJson(`/api/customers/${customer.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credit_limit: parsedVal }),
+      }, 8_000);
+      announce(`Updated credit limit for ${customer.name}.`);
+      await loadLedger(state.searchQuery, customer.id);
+    } catch (err) {
+      showFeedback(err.message || 'Could not update credit limit.');
+    } finally {
+      saveLimitBtn.disabled = false;
+    }
+  });
+  body.appendChild(limitForm);
 
   if (Array.isArray(customer.transactions) && customer.transactions.length > 0) {
     const txList = document.createElement('ul');

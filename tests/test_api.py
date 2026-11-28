@@ -969,6 +969,62 @@ def test_more_languages_tamil_telugu_marathi_bengali(
         assert label in html and label in js
 
 
+def test_per_customer_credit_limits_near_limit_and_non_blocking_warning(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = client.get("/api/ledger").json()
+    by_name = {c["name"]: c for c in ledger["customers"]}
+    ramesh_id = by_name["Ramesh"]["id"]  # balance 380.0
+
+    # Set limit to 450.0 -> 380 / 450 = 84.4% (>= 80% triggers near_limit=True)
+    patch_res = client.patch(f"/api/customers/{ramesh_id}", json={"credit_limit": 450.0})
+    assert patch_res.status_code == 200
+    ramesh_patched = patch_res.json()
+    assert ramesh_patched["credit_limit"] == 450.0
+    assert ramesh_patched["near_limit"] is True
+
+    # Verify below 80% clears near_limit (set limit 600 -> 380/600 = 63%)
+    patch_high = client.patch(f"/api/customers/{ramesh_id}", json={"credit_limit": 600.0}).json()
+    assert patch_high["near_limit"] is False
+
+    # Re-set limit to 450 and cross it with +200 credit -> succeeds (non-blocking) + warns
+    client.patch(f"/api/customers/{ramesh_id}", json={"credit_limit": 450.0})
+
+    def fake_over_limit(phrase: str) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="en",
+            tts_locale="en-IN",
+            intent="add_credit",
+            customer_name="Ramesh",
+            items=[ExtractedItem(name="Oil", quantity="2 liter", price=200.0)],
+            total_amount=200.0,
+            spoken_reply="Added ₹200 for Ramesh.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_over_limit)
+    voice_res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaLimitKey12345"},
+        json={"text": "Add 200 oil for Ramesh"},
+    ).json()
+    assert voice_res["ok"] is True
+    assert voice_res["customer"]["balance"] == 580.0
+    assert "450" in voice_res["limit_warning"]
+    assert "limit" in voice_res["spoken_reply"].lower()
+
+    # Global DEFAULT_CREDIT_LIMIT applies to customers without explicit per-customer limit (Priya 425 / 500 = 85%)
+    monkeypatch.setenv("DEFAULT_CREDIT_LIMIT", "500")
+    priya = [c for c in client.get("/api/ledger").json()["customers"] if c["name"] == "Priya"][0]
+    assert priya["credit_limit"] == 500.0
+    assert priya["near_limit"] is True
+
+    # Unknown customer PATCH returns 404
+    assert client.patch("/api/customers/999999", json={"credit_limit": 500.0}).status_code == 404
+    assert "Near limit" in client.get("/static/app.js").text
+
+
+
 
 
 

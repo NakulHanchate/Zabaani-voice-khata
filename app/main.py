@@ -46,6 +46,7 @@ from app.db import (
     record_credit_entry,
     record_payment_entry,
     rupees_to_paise,
+    update_customer_credit_limit,
     update_transaction_amount,
 )
 from app.gemini_service import (
@@ -58,6 +59,7 @@ from app.models import (
     AskLedgerResponse,
     AskRequest,
     CustomerLedgerOut,
+    CustomerUpdate,
     DailySummaryOut,
     ExtractedItem,
     ImportCommitRequest,
@@ -484,6 +486,16 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
             spoken_reply=extraction.spoken_reply,
         )
         reply = _append_balance_note(extraction.spoken_reply, customer.balance, lang)
+        limit_warning = ""
+        if customer.credit_limit is not None and customer.credit_limit > 0 and customer.balance > customer.credit_limit:
+            bal_str = format_inr(customer.balance)
+            limit_str = format_inr(customer.credit_limit)
+            if lang == "en":
+                limit_warning = f"Credit limit exceeded: {customer.name} ({bal_str} > {limit_str} limit)."
+                reply = f"{reply} Warning: {customer.name} has crossed their {limit_str} credit limit."
+            else:
+                limit_warning = f"Credit limit exceeded: {customer.name} ({bal_str} > {limit_str} limit)."
+                reply = f"{reply} Savdhaan: {customer.name} ki udhaar limit {limit_str} paar ho gayi hai."
         whatsapp_url = build_whatsapp_bill_url(
             customer_name=customer.name,
             balance=customer.balance,
@@ -510,6 +522,7 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
             upi_url=upi_url,
             shop_upi_id=shop_upi_id,
             shop_name=shop_name,
+            limit_warning=limit_warning,
             total_receivable=total_receivable,
         )
 
@@ -742,6 +755,15 @@ async def get_customer(customer_id: int) -> CustomerLedgerOut:
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     return customer
+
+
+@app.patch("/api/customers/{customer_id}", response_model=CustomerLedgerOut)
+async def patch_customer_limit(customer_id: int, payload: CustomerUpdate) -> CustomerLedgerOut:
+    """Update a customer's optional credit limit (null or 0 removes the limit)."""
+    try:
+        return update_customer_credit_limit(customer_id, payload.credit_limit)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.patch("/api/transactions/{transaction_id}")

@@ -102,8 +102,20 @@ class CustomerLedgerOut(BaseModel):
     updated_at: str
     whatsapp_url: str = ""
     upi_url: str = ""
+    credit_limit: float | None = None
+    near_limit: bool = False
     aging: AgingBucketsOut = Field(default_factory=AgingBucketsOut)
     transactions: list[TransactionOut] = Field(default_factory=list)
+
+
+class CustomerUpdate(BaseModel):
+    """Patch payload for per-customer settings such as credit limit."""
+
+    credit_limit: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Per-customer credit limit in INR (null or 0 removes limit).",
+    )
 
 
 class RecoveryItemOut(BaseModel):
@@ -266,5 +278,6 @@ class VoiceProcessResponse(BaseModel):
     daily_summary: DailySummaryOut | None = None
     suggestions: list[str] = Field(default_factory=list)
     can_confirm_new: bool = False
+    limit_warning: str = ""
     demo_mode: bool = False
     total_receivable: float = 0.0

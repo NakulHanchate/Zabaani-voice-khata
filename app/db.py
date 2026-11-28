@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Iterator
 
-from app.config import get_database_path
+from app.config import get_database_path, get_default_credit_limit
 from app.models import (
     AgingBucketsOut,
     CustomerLedgerOut,
@@ -30,7 +30,8 @@ from app.whatsapp import (
 )
 
 _IST = timezone(timedelta(hours=5, minutes=30))
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
+_CUSTOMER_COLS = "id, name, normalized_name, credit_limit, created_at, updated_at"
 
 _HONORIFIC_RE = re.compile(r"\s+(?:ji|bhai|bhaiya|sir|madam|avaru|garu)$", re.IGNORECASE)
 _QTY_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(.*)$")
@@ -300,6 +301,16 @@ def _ensure_item_prices_schema(conn: sqlite3.Connection) -> None:
             row["created_at"],
         )
     conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', '3')"
+    )
+
+
+def _ensure_credit_limit_schema(conn: sqlite3.Connection) -> None:
+    """Add nullable customers.credit_limit INTEGER paise column (v4)."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(customers)").fetchall()}
+    if "credit_limit" not in cols:
+        conn.execute("ALTER TABLE customers ADD COLUMN credit_limit INTEGER")
+    conn.execute(
         "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', ?)",
         (str(CURRENT_SCHEMA_VERSION),),
     )
@@ -328,8 +339,11 @@ def init_db(db_path: Path | None = None, seed: bool = True) -> None:
             if current_ver < 2:
                 _migrate_to_v2_integer_paise(conn)
                 current_ver = 2
-            if current_ver < CURRENT_SCHEMA_VERSION:
+            if current_ver < 3:
                 _ensure_item_prices_schema(conn)
+                current_ver = 3
+            if current_ver < CURRENT_SCHEMA_VERSION:
+                _ensure_credit_limit_schema(conn)
         else:
             conn.executescript(
                 """
@@ -337,6 +351,7 @@ def init_db(db_path: Path | None = None, seed: bool = True) -> None:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL,
                     normalized_name TEXT NOT NULL UNIQUE,
+                    credit_limit INTEGER,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -666,6 +681,16 @@ def _build_customer_out_and_balance_paise(
         transactions=transactions,
     )
     upi_url = build_upi_payment_url(balance)
+    raw_limit = row["credit_limit"] if "credit_limit" in row.keys() else None
+    if raw_limit is not None:
+        limit_paise: int | None = int(raw_limit)
+    else:
+        default_limit = get_default_credit_limit()
+        limit_paise = rupees_to_paise(default_limit) if default_limit else None
+
+    credit_limit_rs = paise_to_rupees(limit_paise) if (limit_paise is not None and limit_paise > 0) else None
+    near_limit = bool(limit_paise and limit_paise > 0 and balance_paise >= int(limit_paise * 0.8))
+
     out = CustomerLedgerOut(
         id=row["id"],
         name=row["name"],
@@ -676,6 +701,8 @@ def _build_customer_out_and_balance_paise(
         updated_at=row["updated_at"],
         whatsapp_url=whatsapp_url,
         upi_url=upi_url,
+        credit_limit=credit_limit_rs,
+        near_limit=near_limit,
         aging=aging,
         transactions=transactions,
     )
@@ -692,7 +719,7 @@ def get_ledger_summary(search: str = "", db_path: Path | None = None) -> LedgerS
     query = search.strip().lower()
     with get_connection(db_path) as conn:
         all_rows = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers ORDER BY updated_at DESC, id DESC"
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers ORDER BY updated_at DESC, id DESC"
         ).fetchall()
 
         built = [_build_customer_out_and_balance_paise(conn, row) for row in all_rows]
@@ -732,7 +759,7 @@ def find_customer_by_name(name: str, db_path: Path | None = None) -> CustomerLed
         return None
     with get_connection(db_path) as conn:
         row = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE normalized_name = ?",
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers WHERE normalized_name = ?",
             (norm,),
         ).fetchone()
         if row is None:
@@ -751,7 +778,7 @@ def find_similar_customers(
         return []
     with get_connection(db_path) as conn:
         rows = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers"
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers"
         ).fetchall()
         scored: list[tuple[float, sqlite3.Row]] = []
         for row in rows:
@@ -766,7 +793,7 @@ def get_customer_by_id(customer_id: int, db_path: Path | None = None) -> Custome
     """Look up a customer by primary key."""
     with get_connection(db_path) as conn:
         row = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers WHERE id = ?",
             (customer_id,),
         ).fetchone()
         if row is None:
@@ -909,7 +936,7 @@ def record_credit_entry(
                 _upsert_item_price_conn(conn, item_name, qty, price_paise, now_iso)
 
         row = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers WHERE id = ?",
             (customer_id,),
         ).fetchone()
         customer_out = _build_customer_out(conn, row)
@@ -946,7 +973,7 @@ def record_payment_entry(
         tx_id = int(tx_cur.lastrowid)
 
         row = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers WHERE id = ?",
             (customer_id,),
         ).fetchone()
         customer_out = _build_customer_out(conn, row)
@@ -973,7 +1000,7 @@ def delete_transaction(transaction_id: int, db_path: Path | None = None) -> tupl
             (_utc_now_iso(), customer_id),
         )
         row = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers WHERE id = ?",
             (customer_id,),
         ).fetchone()
         customer_out = _build_customer_out(conn, row) if row is not None else None
@@ -989,6 +1016,27 @@ def delete_customer(customer_id: int, db_path: Path | None = None) -> float:
         if cur.rowcount == 0:
             raise KeyError(f"Customer {customer_id} not found")
     return get_total_receivable(db_path=db_path)
+
+
+def update_customer_credit_limit(
+    customer_id: int,
+    credit_limit: float | None,
+    db_path: Path | None = None,
+) -> CustomerLedgerOut:
+    """Set or clear a customer's credit limit (stored as integer paise, nullable)."""
+    limit_paise = rupees_to_paise(credit_limit) if (credit_limit is not None and credit_limit > 0) else None
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            "UPDATE customers SET credit_limit = ?, updated_at = ? WHERE id = ?",
+            (limit_paise, _utc_now_iso(), customer_id),
+        )
+        if cur.rowcount == 0:
+            raise KeyError(f"Customer {customer_id} not found")
+        row = conn.execute(
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers WHERE id = ?",
+            (customer_id,),
+        ).fetchone()
+        return _build_customer_out(conn, row)
 
 
 def update_transaction_amount(
@@ -1030,7 +1078,7 @@ def update_transaction_amount(
             (now_iso, customer_id),
         )
         cust_row = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers WHERE id = ?",
             (customer_id,),
         ).fetchone()
         customer_out = _build_customer_out(conn, cust_row)
@@ -1090,7 +1138,7 @@ def get_recovery_list(
     """Return customers with positive pending balances sorted by overdue amount x days."""
     with get_connection(db_path) as conn:
         rows = conn.execute(
-            "SELECT id, name, normalized_name, created_at, updated_at FROM customers"
+            "SELECT id, name, normalized_name, credit_limit, created_at, updated_at FROM customers"
         ).fetchall()
 
         candidates: list[tuple[int, float, int, RecoveryItemOut]] = []
