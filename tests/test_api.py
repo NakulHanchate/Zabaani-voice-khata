@@ -1148,6 +1148,20 @@ def test_dashboard_kpi_series_top_debtors_and_svg_chart(client: TestClient) -> N
     assert ".innerHTML" not in js
 
 
+def test_svg_icon_sprite_replaces_ui_emojis(client: TestClient) -> None:
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    assert 'id="zabaani-icon-sprite"' in html
+    assert "Lucide Icons" in html and "ISC License" in html
+    for symbol in ("#icon-mic", "#icon-home", "#icon-book-open", "#icon-bar-chart-2", "#icon-settings", "#icon-qr-code", "#icon-message-circle", "#icon-x"):
+        assert symbol in html
+    for legacy_emoji in ("🎙", "🔊", "🔇", "🏠", "📒", "📊", "⚙", "💬", "📱", "↩", "📅"):
+        assert legacy_emoji not in html
+        assert legacy_emoji not in js
+    assert "createSpriteIcon" in js
+    assert ".innerHTML" not in js
+
+
 
 
 

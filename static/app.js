@@ -232,6 +232,25 @@ function formatDate(isoString) {
   }
 }
 
+function createSpriteIcon(iconId, className = 'w-4 h-4 shrink-0') {
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', className);
+  const use = document.createElementNS(svgNs, 'use');
+  use.setAttribute('href', `#${iconId}`);
+  svg.appendChild(use);
+  return svg;
+}
+
+function setSpriteIconHref(svgEl, iconId) {
+  if (!svgEl) return;
+  const use = svgEl.querySelector('use');
+  if (use) {
+    use.setAttribute('href', `#${iconId}`);
+  }
+}
+
 function announce(message, urgent = false) {
   const region = urgent ? els.liveAssertive : els.livePolite;
   region.textContent = '';
@@ -260,7 +279,7 @@ function updateApiStatusUI(configured, demoMode = state.demoMode) {
   if (state.demoMode && !state.apiKeyConfigured) {
     els.apiStatusPill.className =
       'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-indigo-50 border-indigo-300 text-indigo-950 hover:bg-indigo-100 transition-colors';
-    els.apiStatusIcon.textContent = '★';
+    setSpriteIconHref(els.apiStatusIcon, 'icon-sparkles');
     els.apiStatusText.textContent = 'Demo mode';
     els.apiStatusPill.setAttribute('aria-label', 'Offline Demo Mode active using fixtures. Click to enter live Gemini API key.');
     els.keyWarningBanner.hidden = true;
@@ -269,14 +288,14 @@ function updateApiStatusUI(configured, demoMode = state.demoMode) {
   if (state.apiKeyConfigured) {
     els.apiStatusPill.className =
       'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100 transition-colors';
-    els.apiStatusIcon.textContent = '✓';
+    setSpriteIconHref(els.apiStatusIcon, 'icon-check');
     els.apiStatusText.textContent = 'Ready';
     els.apiStatusPill.setAttribute('aria-label', 'Gemini API status: Ready. Click to manage API key.');
     els.keyWarningBanner.hidden = true;
   } else {
     els.apiStatusPill.className =
       'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-red-50 border-red-300 text-red-900 hover:bg-red-100 transition-colors';
-    els.apiStatusIcon.textContent = '⚠';
+    setSpriteIconHref(els.apiStatusIcon, 'icon-alert-triangle');
     els.apiStatusText.textContent = 'key not set';
     els.apiStatusPill.setAttribute('aria-label', 'Gemini API status: key not set. Click to enter API key.');
     els.keyWarningBanner.hidden = false;
@@ -344,7 +363,7 @@ function speakText(text, locale = 'hi-IN') {
 function toggleTtsMute() {
   state.ttsMuted = !state.ttsMuted;
   els.muteTtsBtn.setAttribute('aria-pressed', String(state.ttsMuted));
-  els.muteTtsIcon.textContent = state.ttsMuted ? '🔇' : '🔊';
+  setSpriteIconHref(els.muteTtsIcon, state.ttsMuted ? 'icon-volume-x' : 'icon-volume-2');
   els.muteTtsLabel.textContent = state.ttsMuted ? 'Voice Reply Muted' : 'Voice Reply On';
   if (els.settingsTtsBtn) {
     els.settingsTtsBtn.textContent = state.ttsMuted ? 'Voice Reply: Muted (Turn On)' : 'Voice Reply: On (Mute)';
@@ -838,47 +857,57 @@ function renderResultCard(payload) {
 
   const badgeMeta = {
     add_credit: {
-      label: '+ Udhaar Added',
+      iconId: 'icon-plus',
+      label: 'Udhaar Added',
       classes: 'bg-orange-50 border-orange-300 text-[#9A3412]',
       amountLabel: 'Credit Added',
     },
     record_payment: {
-      label: '✓ Payment Received',
+      iconId: 'icon-check',
+      label: 'Payment Received',
       classes: 'bg-emerald-50 border-emerald-300 text-emerald-900',
       amountLabel: 'Payment Received',
     },
     check_balance: {
-      label: '? Balance Checked',
+      iconId: 'icon-help-circle',
+      label: 'Balance Checked',
       classes: 'bg-sky-50 border-sky-300 text-sky-900',
       amountLabel: 'Current Balance',
     },
     daily_summary: {
-      label: '📊 Daily Summary',
+      iconId: 'icon-bar-chart-2',
+      label: 'Daily Summary',
       classes: 'bg-amber-50 border-amber-300 text-amber-900',
       amountLabel: 'Total Pending',
     },
     weekly_summary: {
-      label: '📅 Weekly Summary',
+      iconId: 'icon-calendar',
+      label: 'Weekly Summary',
       classes: 'bg-amber-50 border-amber-300 text-amber-900',
       amountLabel: 'Total Pending',
     },
     correct_last: {
-      label: '✎ Corrected Last Entry',
+      iconId: 'icon-pencil',
+      label: 'Corrected Last Entry',
       classes: 'bg-sky-50 border-sky-300 text-sky-900',
       amountLabel: 'Updated Amount',
     },
     unknown: {
-      label: '! Needs Clarification',
+      iconId: 'icon-alert-triangle',
+      label: 'Needs Clarification',
       classes: 'bg-amber-50 border-amber-300 text-amber-900',
       amountLabel: 'Amount',
     },
   }[payload.intent] || {
+    iconId: 'icon-circle-dot',
     label: 'Result',
     classes: 'bg-stone-100 border-stone-300 text-zinc-800',
     amountLabel: 'Amount',
   };
 
-  els.resultIntentBadge.textContent = badgeMeta.label;
+  const badgeText = document.createElement('span');
+  badgeText.textContent = badgeMeta.label;
+  els.resultIntentBadge.replaceChildren(createSpriteIcon(badgeMeta.iconId, 'w-3.5 h-3.5 shrink-0'), badgeText);
   els.resultIntentBadge.className = `inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold border ${badgeMeta.classes}`;
   const langName = LANGUAGE_LABELS[payload.detected_language] || (payload.detected_language || '').toUpperCase();
   els.resultLangBadge.textContent = langName ? `Detected: ${langName}` : '';
@@ -1047,9 +1076,11 @@ function buildTransactionRow(customer, tx) {
   const typeBadge = document.createElement('span');
   const isCredit = tx.tx_type === 'credit';
   typeBadge.className = isCredit
-    ? 'px-2 py-0.5 rounded-md text-xs font-extrabold bg-orange-100 text-[#9A3412] border border-orange-300'
-    : 'px-2 py-0.5 rounded-md text-xs font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300';
-  typeBadge.textContent = isCredit ? '+ Udhaar' : '✓ Jama';
+    ? 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-extrabold bg-orange-100 text-[#9A3412] border border-orange-300'
+    : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300';
+  const typeLabel = document.createElement('span');
+  typeLabel.textContent = isCredit ? 'Udhaar' : 'Jama';
+  typeBadge.replaceChildren(createSpriteIcon(isCredit ? 'icon-plus' : 'icon-check', 'w-3 h-3 shrink-0'), typeLabel);
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'text-xs font-medium text-zinc-600';
@@ -1169,7 +1200,9 @@ function buildCustomerCard(customer, openCustomerId) {
   waLink.rel = 'noopener noreferrer';
   waLink.className =
     'min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-bold shadow-xs';
-  waLink.textContent = `💬 WhatsApp Bill (${customer.name})`;
+  const waText = document.createElement('span');
+  waText.textContent = `WhatsApp Bill (${customer.name})`;
+  waLink.replaceChildren(createSpriteIcon('icon-message-circle', 'w-4 h-4 shrink-0'), waText);
   actionButtons.appendChild(waLink);
 
   if (customer.upi_url) {
@@ -1177,7 +1210,9 @@ function buildCustomerCard(customer, openCustomerId) {
     qrBtn.type = 'button';
     qrBtn.className =
       'min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#C2410C] bg-orange-50 hover:bg-orange-100 text-[#9A3412] text-xs font-extrabold';
-    qrBtn.textContent = '📱 Show UPI QR';
+    const qrText = document.createElement('span');
+    qrText.textContent = 'Show UPI QR';
+    qrBtn.replaceChildren(createSpriteIcon('icon-qr-code', 'w-4 h-4 shrink-0'), qrText);
     qrBtn.setAttribute('aria-label', `Show UPI QR code for ${customer.name} (${formatInr(customer.balance)})`);
     qrBtn.addEventListener('click', () => {
       openUpiQrDialog({

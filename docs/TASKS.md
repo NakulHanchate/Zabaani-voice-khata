@@ -22,7 +22,7 @@
 | 18 | Task 16: Voice correction of the last entry | P1 | B Features | done | Added `'correct_last'` intent, `get_latest_transaction_id`, system instruction example (`nahi, 350 tha`), `update_transaction_amount` routing returning `needs_clarification` when empty, UI badge, and tests. |
 | 19 | Task 20: Weekly spoken summary | P2 | B Features | done | Depends on 5; added `get_weekly_summary` (with 7-day IST `daily_series`), `GET /api/summary/week`, `weekly_summary` intent & multi-language spoken templates covering credit/jama/pending, Weekly Summary UI card, and tests. |
 | 20 | Task 22: Dashboard: KPI cards, 7-day chart, top debtors | P0 | C UI | done | Depends on 20, 21; added `GET /api/dashboard`, fixed-height Today's Udhaar/Jama/Pending KPI cards (zero CLS), zero-library inline SVG 7-day bar chart using `currentColor`, Top Debtors list, and tests. |
-| 21 | Task 24: Replace emoji with one SVG icon set | P1 | C UI | pending | Needed by Task 28 |
+| 21 | Task 24: Replace emoji with one SVG icon set | P1 | C UI | done | Inline Lucide `<symbol>` sprite (`zabaani-icon-sprite`, ISC attribution) in `static/index.html`, replaced all UI emoji/symbol icons across HTML & `static/app.js` with `aria-hidden="true"` `<use>` SVGs via `createSpriteIcon`/`setSpriteIconHref`, and added icon regression test. |
 | 22 | Task 23: Customer cards: avatars and status chips | P1 | C UI | pending | Depends on 11, 15 |
 | 23 | Task 25: Typography: Inter + Noto Devanagari/Kannada | P1 | C UI | pending | |
 | 24 | Task 26: Skeletons, toasts with Undo, empty states | P1 | C UI | pending | |
