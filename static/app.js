@@ -20,6 +20,7 @@ const SESSION_KEY_STORAGE = 'zabaani_gemini_api_key';
 
 const state = {
   apiKeyConfigured: false,
+  demoMode: false,
   serverHasEnvKey: false,
   shopUpiId: 'zabaani.shop@upi',
   shopName: 'Sharma Kirana Store',
@@ -60,6 +61,7 @@ const els = {
   apiStatusPill: document.getElementById('api-status-pill'),
   apiStatusIcon: document.getElementById('api-status-icon'),
   apiStatusText: document.getElementById('api-status-text'),
+  demoModeBanner: document.getElementById('demo-mode-banner'),
   keyWarningBanner: document.getElementById('key-warning-banner'),
   openKeyDialogBtn: document.getElementById('open-key-dialog-btn'),
   apiKeyDialog: document.getElementById('api-key-dialog'),
@@ -210,8 +212,21 @@ function hideFeedback() {
   els.feedbackBannerText.textContent = '';
 }
 
-function updateApiStatusUI(configured) {
+function updateApiStatusUI(configured, demoMode = state.demoMode) {
   state.apiKeyConfigured = Boolean(configured);
+  state.demoMode = Boolean(demoMode);
+  if (els.demoModeBanner) {
+    els.demoModeBanner.hidden = !state.demoMode;
+  }
+  if (state.demoMode && !state.apiKeyConfigured) {
+    els.apiStatusPill.className =
+      'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-indigo-50 border-indigo-300 text-indigo-950 hover:bg-indigo-100 transition-colors';
+    els.apiStatusIcon.textContent = '★';
+    els.apiStatusText.textContent = 'Demo mode';
+    els.apiStatusPill.setAttribute('aria-label', 'Offline Demo Mode active using fixtures. Click to enter live Gemini API key.');
+    els.keyWarningBanner.hidden = true;
+    return;
+  }
   if (state.apiKeyConfigured) {
     els.apiStatusPill.className =
       'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100 transition-colors';
@@ -573,7 +588,7 @@ async function submitPhraseText(phrase, options = {}) {
 }
 
 async function handleVoiceResponse(payload) {
-  updateApiStatusUI(payload.api_key_configured);
+  updateApiStatusUI(payload.api_key_configured, payload.demo_mode ?? state.demoMode);
   if (typeof payload.total_receivable === 'number') {
     updateTotalReceivable(payload.total_receivable);
   }
@@ -1268,10 +1283,10 @@ async function refreshApiStatus() {
     if (els.settingsShopInfo) {
       els.settingsShopInfo.textContent = `${state.shopName} · ${state.shopUpiId}`;
     }
-    updateApiStatusUI(status.api_key_configured);
+    updateApiStatusUI(status.api_key_configured, status.demo_mode);
     return status.api_key_configured;
   } catch {
-    updateApiStatusUI(false);
+    updateApiStatusUI(false, state.demoMode);
     return false;
   }
 }

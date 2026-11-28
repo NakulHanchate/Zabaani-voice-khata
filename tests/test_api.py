@@ -612,6 +612,54 @@ def test_mobile_bottom_nav_hash_routes_and_accessibility_intact(client: TestClie
     assert ".innerHTML" not in js
 
 
+def test_demo_mode_offline_fixtures_never_calls_gemini(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import gemini_service
+
+    # By default demo_mode is False
+    assert client.get("/api/status").json()["demo_mode"] is False
+
+    # Enable DEMO_MODE=1 without any GEMINI_API_KEY and forbid any genai.Client call
+    monkeypatch.setenv("DEMO_MODE", "1")
+    monkeypatch.setattr(
+        gemini_service.genai,
+        "Client",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("Gemini must not be called in DEMO_MODE")),
+    )
+
+    status = client.get("/api/status").json()
+    assert status["demo_mode"] is True
+    assert status["api_key_configured"] is False
+
+    # Text phrases demo end-to-end
+    r1 = client.post("/api/voice/text", json={"text": "Priya ka total baaki kitna hai?"}).json()
+    assert r1["ok"] is True and r1["demo_mode"] is True and r1["total_amount"] == 425.0
+
+    r2 = client.post("/api/voice/text", json={"text": "Suresh ne 500 rupaye jama kar diye"}).json()
+    assert r2["ok"] is True and r2["customer"]["balance"] == -320.0  # 180 - 500 = -320 advance
+
+    # Audio clip matched by stem offline
+    r3 = client.post(
+        "/api/voice",
+        files={"audio": ("kannada_credit.webm", b"fake-clip-bytes", "audio/webm")},
+    ).json()
+    assert r3["ok"] is True and r3["detected_language"] == "kn"
+    assert r3["customer"]["name"] == "Ramesh"
+    assert r3["customer"]["balance"] == 500.0  # 380 + 120
+
+    # Fallback audio clip
+    r4 = client.post(
+        "/api/voice",
+        files={"audio": ("mic_note.webm", b"fake-mic-bytes", "audio/webm")},
+    ).json()
+    assert r4["ok"] is True and r4["customer"]["balance"] == 730.0  # 500 + 230
+
+    assert 'id="demo-mode-banner"' in client.get("/").text
+    assert "Demo mode" in client.get("/static/app.js").text
+
+
+
 
 
 

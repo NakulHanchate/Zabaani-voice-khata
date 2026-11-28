@@ -157,6 +157,7 @@ class StatusOut(BaseModel):
     model: str
     shop_upi_id: str = "zabaani.shop@upi"
     shop_name: str = "Sharma Kirana Store"
+    demo_mode: bool = False
 
 
 class TextVoiceRequest(BaseModel):
@@ -190,4 +191,5 @@ class VoiceProcessResponse(BaseModel):
     daily_summary: DailySummaryOut | None = None
     suggestions: list[str] = Field(default_factory=list)
     can_confirm_new: bool = False
+    demo_mode: bool = False
     total_receivable: float = 0.0

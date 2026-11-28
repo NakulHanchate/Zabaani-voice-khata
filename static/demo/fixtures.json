@@ -1,0 +1,70 @@
+{
+  "default_audio": "hinglish_credit",
+  "clips": {
+    "hinglish_credit": {
+      "transcript": "Ramesh ko 2 kilo aata 90 rupaye aur 1 liter tel 140 rupaye udhaar likh do",
+      "detected_language": "hinglish",
+      "tts_locale": "hi-IN",
+      "intent": "add_credit",
+      "customer_name": "Ramesh",
+      "items": [
+        { "name": "Aata", "quantity": "2 kilo", "price": 90.0 },
+        { "name": "Sarson Tel", "quantity": "1 liter", "price": 140.0 }
+      ],
+      "total_amount": 230.0,
+      "spoken_reply": "Ramesh ke khaate mein ₹230 udhaar likh diya."
+    },
+    "payment_suresh": {
+      "transcript": "Suresh ne 500 rupaye jama kar diye",
+      "detected_language": "hinglish",
+      "tts_locale": "hi-IN",
+      "intent": "record_payment",
+      "customer_name": "Suresh",
+      "items": [],
+      "total_amount": 500.0,
+      "spoken_reply": "Suresh ke ₹500 jama kar liye."
+    },
+    "balance_priya": {
+      "transcript": "Priya ka total baaki kitna hai?",
+      "detected_language": "hinglish",
+      "tts_locale": "hi-IN",
+      "intent": "check_balance",
+      "customer_name": "Priya",
+      "items": [],
+      "total_amount": 0.0,
+      "spoken_reply": "Priya ka kul baaki check kar rahe hain."
+    },
+    "daily_summary": {
+      "transcript": "Aaj ka total hisaab batao",
+      "detected_language": "hinglish",
+      "tts_locale": "hi-IN",
+      "intent": "daily_summary",
+      "customer_name": "",
+      "items": [],
+      "total_amount": 0.0,
+      "spoken_reply": "Aaj ka hisaab nikaal rahe hain."
+    },
+    "kannada_credit": {
+      "transcript": "ರಮೇಶ್ ಅವರಿಗೆ 2 ಕೆಜಿ ಅಕ್ಕಿ 120 ರೂಪಾಯಿ ಉದ್ರಿ ಬರೆಯಿರಿ",
+      "detected_language": "kn",
+      "tts_locale": "kn-IN",
+      "intent": "add_credit",
+      "customer_name": "Ramesh",
+      "items": [
+        { "name": "Akki (Rice)", "quantity": "2 kg", "price": 120.0 }
+      ],
+      "total_amount": 120.0,
+      "spoken_reply": "Ramesh avara khatege ₹120 udri baredide."
+    },
+    "fuzzy_payment": {
+      "transcript": "Rameshwar ne 100 rupaye jama kiye",
+      "detected_language": "hinglish",
+      "tts_locale": "hi-IN",
+      "intent": "record_payment",
+      "customer_name": "Rameshwar",
+      "items": [],
+      "total_amount": 100.0,
+      "spoken_reply": "Rameshwar ke ₹100 jama kiye."
+    }
+  }
+}

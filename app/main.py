@@ -19,6 +19,7 @@ from app.config import (
     get_shop_name,
     get_shop_upi_id,
     is_api_key_configured,
+    is_demo_mode,
 )
 from app.db import (
     clean_display_name,
@@ -213,8 +214,22 @@ def _clarify_unknown_customer(
     )
 
 
-def _apply_extraction(extraction: VoiceExtraction, confirm_new: bool = False) -> VoiceProcessResponse:
+def _apply_extraction(
+    extraction: VoiceExtraction,
+    confirm_new: bool = False,
+    *,
+    api_key_configured: bool = True,
+    demo_mode: bool = False,
+) -> VoiceProcessResponse:
     """Execute the extracted khata intent against SQLite and build the API response."""
+    response = _apply_extraction_core(extraction, confirm_new=confirm_new)
+    response.api_key_configured = api_key_configured
+    response.demo_mode = demo_mode
+    return response
+
+
+def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = False) -> VoiceProcessResponse:
+    """Execute core intent routing against SQLite."""
     lang = extraction.detected_language
     locale = extraction.tts_locale
     customer_name = clean_display_name(extraction.customer_name)
@@ -486,6 +501,7 @@ async def health_check(
         "status": "ok",
         "api_key_configured": configured,
         "key_status": "ready" if configured else "key not set",
+        "demo_mode": is_demo_mode(),
     }
 
 
@@ -501,6 +517,7 @@ async def get_status(
         model=get_gemini_model(),
         shop_upi_id=get_shop_upi_id(),
         shop_name=get_shop_name(),
+        demo_mode=is_demo_mode(),
     )
 
 
@@ -606,11 +623,16 @@ async def _call_blocking_extractor(fn, *args, **kwargs):
         try:
             return fn(*args, **kwargs)
         except TypeError:
-            if "api_key_override" not in kwargs:
+            stripped = {k: v for k, v in kwargs.items() if k not in ("api_key_override", "clip_name")}
+            if len(stripped) == len(kwargs):
                 raise
-            # Compatibility if tests monkeypatch extractors without api_key_override
-            fallback_kwargs = {k: v for k, v in kwargs.items() if k != "api_key_override"}
-            return fn(*args, **fallback_kwargs)
+            try:
+                return fn(*args, **stripped)
+            except TypeError:
+                minimal = {k: v for k, v in stripped.items() if k == "mime_type"}
+                if minimal == stripped:
+                    raise
+                return fn(*args, **minimal)
 
     result = await run_in_threadpool(_invoke)
     if inspect.isawaitable(result):
@@ -626,7 +648,9 @@ async def process_voice_audio(
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> VoiceProcessResponse:
     """Process recorded audio via Gemini 2.5 Flash and update the SQLite ledger."""
-    if not is_api_key_configured(x_gemini_api_key):
+    key_ready = is_api_key_configured(x_gemini_api_key)
+    demo = is_demo_mode()
+    if not key_ready and not demo:
         return _key_not_set_response()
 
     audio_bytes = await audio.read(MAX_AUDIO_BYTES + 1)
@@ -635,7 +659,8 @@ async def process_voice_audio(
             ok=False,
             status="error",
             message="Audio recording is too large (max 10 MB). Please keep voice notes short.",
-            api_key_configured=True,
+            api_key_configured=key_ready,
+            demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
     if not audio_bytes:
@@ -643,18 +668,25 @@ async def process_voice_audio(
             ok=False,
             status="needs_clarification",
             message="No audio recorded. Please tap the mic and speak clearly.",
-            api_key_configured=True,
+            api_key_configured=key_ready,
+            demo_mode=demo,
             spoken_reply="Awaaz record nahi hui, kripya dubara bolein.",
             total_receivable=get_total_receivable(),
         )
 
     effective_mime = mime_type or audio.content_type or "audio/webm"
+    extract_kwargs: dict[str, object] = {
+        "mime_type": effective_mime,
+        "api_key_override": x_gemini_api_key,
+    }
+    if demo and audio.filename:
+        extract_kwargs["clip_name"] = audio.filename
+
     try:
         extraction = await _call_blocking_extractor(
             extract_from_audio,
             audio_bytes,
-            mime_type=effective_mime,
-            api_key_override=x_gemini_api_key,
+            **extract_kwargs,
         )
     except RuntimeError as exc:
         if "key not set" in str(exc).lower():
@@ -664,7 +696,8 @@ async def process_voice_audio(
             ok=False,
             status="error",
             message="Could not process audio with Gemini right now.",
-            api_key_configured=True,
+            api_key_configured=key_ready,
+            demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
     except genai_errors.APIError as exc:
@@ -673,7 +706,8 @@ async def process_voice_audio(
             ok=False,
             status="error",
             message=_classify_gemini_error(exc),
-            api_key_configured=True,
+            api_key_configured=key_ready,
+            demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
     except Exception:
@@ -682,11 +716,17 @@ async def process_voice_audio(
             ok=False,
             status="error",
             message="Could not process audio with Gemini. Check your API key and connection.",
-            api_key_configured=True,
+            api_key_configured=key_ready,
+            demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
 
-    return _apply_extraction(extraction, confirm_new=confirm_new)
+    return _apply_extraction(
+        extraction,
+        confirm_new=confirm_new,
+        api_key_configured=key_ready,
+        demo_mode=demo,
+    )
 
 
 @app.post("/api/voice/text", response_model=VoiceProcessResponse)
@@ -695,7 +735,9 @@ async def process_voice_phrase(
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> VoiceProcessResponse:
     """Process a clickable example phrase or fallback text via Gemini 2.5 Flash."""
-    if not is_api_key_configured(x_gemini_api_key):
+    key_ready = is_api_key_configured(x_gemini_api_key)
+    demo = is_demo_mode()
+    if not key_ready and not demo:
         return _key_not_set_response()
 
     try:
@@ -712,7 +754,8 @@ async def process_voice_phrase(
             ok=False,
             status="error",
             message="Could not process phrase with Gemini right now.",
-            api_key_configured=True,
+            api_key_configured=key_ready,
+            demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
     except genai_errors.APIError as exc:
@@ -721,7 +764,8 @@ async def process_voice_phrase(
             ok=False,
             status="error",
             message=_classify_gemini_error(exc),
-            api_key_configured=True,
+            api_key_configured=key_ready,
+            demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
     except Exception:
@@ -730,8 +774,14 @@ async def process_voice_phrase(
             ok=False,
             status="error",
             message="Could not process phrase with Gemini. Check your API key and connection.",
-            api_key_configured=True,
+            api_key_configured=key_ready,
+            demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
 
-    return _apply_extraction(extraction, confirm_new=payload.confirm_new)
+    return _apply_extraction(
+        extraction,
+        confirm_new=payload.confirm_new,
+        api_key_configured=key_ready,
+        demo_mode=demo,
+    )

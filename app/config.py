@@ -108,3 +108,9 @@ def get_shop_upi_id() -> str:
 def get_shop_name() -> str:
     """Return the merchant display name for UPI payment links."""
     return _get_optional_setting("SHOP_NAME", "Sharma Kirana Store")
+
+
+def is_demo_mode() -> bool:
+    """Return True when offline demo fixtures mode (DEMO_MODE=1) is enabled."""
+    val = _get_optional_setting("DEMO_MODE", "0").strip().lower()
+    return val in {"1", "true", "yes", "on"}
