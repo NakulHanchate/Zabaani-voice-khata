@@ -1376,3 +1376,84 @@ def query_overdue_customers(days: int = 7, db_path: Path | None = None) -> list[
         for item in rec.items
         if item.oldest_days >= min_days
     ]
+
+
+def _sanitize_csv_text(value: object) -> str:
+    """Prevent spreadsheet formula execution on exported text columns."""
+    text = str(value or "")
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def export_ledger_csv(db_path: Path | None = None) -> str:
+    """Export all ledger transactions joined with customer names and items as UTF-8 CSV."""
+    import csv
+    import io
+
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(
+        [
+            "transaction_id",
+            "date_ist",
+            "customer_id",
+            "customer_name",
+            "tx_type",
+            "amount_inr",
+            "items",
+            "transcript",
+        ]
+    )
+
+    with get_connection(db_path) as conn:
+        tx_rows = conn.execute(
+            """
+            SELECT t.id, t.customer_id, c.name AS customer_name, t.tx_type,
+                   t.total_amount, t.transcript, t.created_at
+            FROM transactions t
+            JOIN customers c ON c.id = t.customer_id
+            ORDER BY t.created_at ASC, t.id ASC
+            """
+        ).fetchall()
+        item_rows = conn.execute(
+            "SELECT transaction_id, name, quantity, price FROM transaction_items ORDER BY id ASC"
+        ).fetchall()
+
+    items_by_tx: dict[int, list[str]] = {}
+    for ir in item_rows:
+        qty = f" ({ir['quantity']})" if ir["quantity"] else ""
+        items_by_tx.setdefault(int(ir["transaction_id"]), []).append(
+            f"{ir['name']}{qty}: {paise_to_rupees(ir['price']):.2f}"
+        )
+
+    for row in tx_rows:
+        dt_ist = _parse_iso_utc(row["created_at"]).astimezone(_IST).strftime("%Y-%m-%d %H:%M:%S")
+        tx_id = int(row["id"])
+        writer.writerow(
+            [
+                tx_id,
+                dt_ist,
+                int(row["customer_id"]),
+                _sanitize_csv_text(row["customer_name"]),
+                row["tx_type"],
+                f"{paise_to_rupees(row['total_amount']):.2f}",
+                _sanitize_csv_text("; ".join(items_by_tx.get(tx_id, []))),
+                _sanitize_csv_text(row["transcript"]),
+            ]
+        )
+
+    return out.getvalue()
+
+
+def export_sqlite_backup_bytes(db_path: Path | None = None) -> bytes:
+    """Create a consistent SQLite binary snapshot using the online backup API."""
+    import tempfile
+
+    source_path = db_path or get_database_path()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        backup_file = Path(tmpdir) / "zabaani-backup.db"
+        with sqlite3.connect(str(source_path), timeout=10.0) as src_conn:
+            with sqlite3.connect(str(backup_file), timeout=10.0) as dst_conn:
+                src_conn.backup(dst_conn)
+        return backup_file.read_bytes()

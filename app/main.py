@@ -33,6 +33,8 @@ from app.db import (
     clean_display_name,
     delete_customer,
     delete_transaction,
+    export_ledger_csv,
+    export_sqlite_backup_bytes,
     fill_remembered_item_prices,
     find_customer_by_name,
     find_similar_customers,
@@ -78,6 +80,7 @@ from app.models import (
     VoiceProcessResponse,
     WeeklySummaryOut,
 )
+from app.statements import build_customer_statement_pdf
 from app.whatsapp import build_upi_payment_url, build_whatsapp_bill_url, format_inr
 
 logger = logging.getLogger("zabaani")
@@ -897,6 +900,47 @@ async def get_customer(customer_id: int) -> CustomerLedgerOut:
     if customer is None:
         raise HTTPException(status_code=404, detail="Customer not found")
     return customer
+
+
+@app.get("/api/customers/{customer_id}/statement.pdf")
+async def download_customer_statement_pdf(customer_id: int) -> Response:
+    """Generate and stream an A4 PDF ledger statement for one customer."""
+    customer = get_customer_by_id(customer_id)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    pdf_bytes = await run_in_threadpool(
+        build_customer_statement_pdf,
+        customer,
+        get_shop_name(),
+        get_shop_upi_id(),
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="zabaani-statement-{customer_id}.pdf"'},
+    )
+
+
+@app.get("/api/export.csv")
+async def export_khata_csv() -> Response:
+    """Download the full transaction ledger as UTF-8 CSV."""
+    csv_body = await run_in_threadpool(export_ledger_csv)
+    return Response(
+        content=csv_body.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="zabaani-khata-export.csv"'},
+    )
+
+
+@app.get("/api/backup")
+async def download_sqlite_backup() -> Response:
+    """Download a consistent binary SQLite snapshot of the khata database."""
+    db_bytes = await run_in_threadpool(export_sqlite_backup_bytes)
+    return Response(
+        content=db_bytes,
+        media_type="application/x-sqlite3",
+        headers={"Content-Disposition": 'attachment; filename="zabaani-backup.db"'},
+    )
 
 
 @app.patch("/api/customers/{customer_id}", response_model=CustomerLedgerOut)

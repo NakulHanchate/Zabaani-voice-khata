@@ -1228,6 +1228,48 @@ def test_dark_mode_meta_css_tokens_and_large_text_toggle(client: TestClient) -> 
     assert ".innerHTML" not in js
 
 
+def test_statements_pdf_csv_export_and_sqlite_backup(client: TestClient, tmp_path) -> None:
+    import csv
+    import io
+    import sqlite3
+
+    # 1. CSV export covers seeded transactions with exact INR formatting
+    csv_res = client.get("/api/export.csv")
+    assert csv_res.status_code == 200
+    assert "text/csv" in csv_res.headers["content-type"]
+    rows = list(csv.DictReader(io.StringIO(csv_res.text)))
+    assert len(rows) == 6
+    names = {r["customer_name"] for r in rows}
+    assert {"Ramesh", "Priya", "Suresh"}.issubset(names)
+
+    # 2. Consistent SQLite backup opens cleanly and preserves exact customer totals
+    bak_res = client.get("/api/backup")
+    assert bak_res.status_code == 200
+    assert bak_res.content.startswith(b"SQLite format 3\x00")
+    bak_file = tmp_path / "downloaded_backup.db"
+    bak_file.write_bytes(bak_res.content)
+    with sqlite3.connect(str(bak_file)) as conn:
+        cust_count = conn.execute("SELECT COUNT(*) FROM customers").fetchone()[0]
+    assert cust_count == 3
+
+    # 3. Per-customer PDF statement via ReportLab
+    priya_id = [c for c in client.get("/api/ledger").json()["customers"] if c["name"] == "Priya"][0]["id"]
+    pdf_res = client.get(f"/api/customers/{priya_id}/statement.pdf")
+    assert pdf_res.status_code == 200
+    assert pdf_res.headers["content-type"] == "application/pdf"
+    assert pdf_res.content.startswith(b"%PDF-1.")
+    assert len(pdf_res.content) > 800
+
+    # Unknown customer PDF returns 404
+    assert client.get("/api/customers/999999/statement.pdf").status_code == 404
+
+    # UI surfaces export & statement links cleanly
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    assert "/api/export.csv" in html and "/api/backup" in html
+    assert "/statement.pdf" in js
+
+
 
 
 

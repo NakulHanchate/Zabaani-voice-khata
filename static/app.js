@@ -1363,6 +1363,17 @@ function buildCustomerCard(customer, openCustomerId) {
     actionButtons.appendChild(qrBtn);
   }
 
+  const pdfLink = document.createElement('a');
+  pdfLink.href = `/api/customers/${customer.id}/statement.pdf`;
+  pdfLink.download = `zabaani-statement-${customer.id}.pdf`;
+  pdfLink.className =
+    'min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold';
+  const pdfText = document.createElement('span');
+  pdfText.textContent = 'PDF Statement';
+  pdfLink.replaceChildren(createSpriteIcon('icon-download', 'w-3.5 h-3.5 shrink-0'), pdfText);
+  pdfLink.setAttribute('aria-label', `Download PDF statement for ${customer.name}`);
+  actionButtons.appendChild(pdfLink);
+
   const deleteCustomerBtn = document.createElement('button');
   deleteCustomerBtn.type = 'button';
   deleteCustomerBtn.className =

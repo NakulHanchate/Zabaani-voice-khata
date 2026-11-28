@@ -955,6 +955,31 @@
 
       <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 flex flex-wrap items-center justify-between gap-2">
         <div class="space-y-1">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-600">Data Exports &amp; Backups</p>
+          <p class="text-xs text-zinc-700">Download full transaction CSV or a consistent SQLite database backup.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/export.csv"
+            download="zabaani-khata-export.csv"
+            class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold"
+          >
+            <svg class="w-4 h-4 shrink-0" aria-hidden="true"><use href="#icon-download"/></svg>
+            <span>Export CSV</span>
+          </a>
+          <a
+            href="/api/backup"
+            download="zabaani-backup.db"
+            class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold"
+          >
+            <svg class="w-4 h-4 shrink-0" aria-hidden="true"><use href="#icon-download"/></svg>
+            <span>SQLite Backup</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 flex flex-wrap items-center justify-between gap-2">
+        <div class="space-y-1">
           <p class="text-xs font-bold uppercase tracking-wider text-zinc-600">Shop Details</p>
           <p id="settings-shop-info" class="text-sm font-bold text-zinc-900">Sharma Kirana Store · zabaani.shop@upi</p>
         </div>
