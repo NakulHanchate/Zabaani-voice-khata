@@ -29,6 +29,7 @@ from app.db import (
     get_customer_by_id,
     get_daily_summary,
     get_ledger_summary,
+    get_recovery_list,
     get_total_receivable,
     init_db,
     paise_to_rupees,
@@ -42,6 +43,7 @@ from app.models import (
     CustomerLedgerOut,
     DailySummaryOut,
     LedgerSummaryOut,
+    RecoveryOut,
     StatusOut,
     TextVoiceRequest,
     TransactionAmountUpdate,
@@ -506,6 +508,12 @@ async def get_status(
 async def today_summary() -> DailySummaryOut:
     """Return today's aggregate credit, payments, and total receivables."""
     return get_daily_summary()
+
+
+@app.get("/api/recovery", response_model=RecoveryOut)
+async def recovery_list() -> RecoveryOut:
+    """Return customers with pending udhaar sorted by overdue amount x days."""
+    return get_recovery_list()
 
 
 @app.get("/api/ledger", response_model=LedgerSummaryOut)

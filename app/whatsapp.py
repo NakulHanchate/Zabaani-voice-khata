@@ -103,3 +103,38 @@ def build_whatsapp_bill_url(
         latest_tx=latest_tx,
     )
     return f"https://wa.me/?text={quote(message, safe='')}"
+
+
+def build_recovery_reminder_message(
+    customer_name: str,
+    balance: float,
+    oldest_days: int = 0,
+) -> str:
+    """Build a polite overdue recovery reminder including pending balance and UPI link."""
+    lines: list[str] = [f"Namaste {customer_name} ji,", ""]
+    if oldest_days > 0:
+        lines.append(f"Friendly reminder: aapka udhaar khata {oldest_days} din se baaki hai.")
+    else:
+        lines.append("Friendly reminder: aapke udhaar khaate ka bhugtan baaki hai.")
+    lines.append(f"*Kul Baaki (Total Balance): {format_inr(balance)}*")
+    upi_link = build_upi_payment_url(balance)
+    if upi_link:
+        lines.append(f"Pay via UPI: {upi_link}")
+    lines.append("Kripya suvidha anusar bhugtan karein. Dhanyavaad!")
+    lines.append("")
+    lines.append("— Zabaani Digital Khata")
+    return "\n".join(lines)
+
+
+def build_recovery_reminder_url(
+    customer_name: str,
+    balance: float,
+    oldest_days: int = 0,
+) -> str:
+    """Return a https://wa.me/?text=... overdue reminder link with balance and UPI URL."""
+    msg = build_recovery_reminder_message(
+        customer_name=customer_name,
+        balance=balance,
+        oldest_days=oldest_days,
+    )
+    return f"https://wa.me/?text={quote(msg, safe='')}"

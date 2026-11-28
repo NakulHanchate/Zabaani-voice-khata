@@ -8,7 +8,7 @@
 | 4 | Task 4: Confirm before deleting a customer | P0 | A Stabilize | done | Added Delete Customer button in card body (`44px`), native `<dialog id="delete-customer-dialog">` showing name, entry count & balance (no `window.confirm`), Escape/Cancel restore focus to trigger, and contract test. |
 | 5 | Task 5: Store money as integer paise | P0 | A Stabilize | done | Converted SQLite `total_amount` & `price` to `INTEGER` paise with exact `Decimal` conversion helpers, `schema_version=2` in `app_meta`, lossless REAL->INTEGER migration preserving FKs, exact `0.1+0.2` arithmetic, and migration tests. |
 | 6 | Task 8: Keep the database and secrets out of git | P0 | A Stabilize | done | Verified zero `.db`/`.env` files tracked in git, hardened `.gitignore`/`.dockerignore` with `.env.*` (keeping `!.env.example`) & WAL/SHM patterns, and added fresh-boot code-seed hygiene test. |
-| 7 | Task 11: Smart recovery: overdue aging and chase list | P0 | B Features | pending | Depends on 5 |
+| 7 | Task 11: Smart recovery: overdue aging and chase list | P0 | B Features | done | Depends on 5; implemented FIFO credit-payment aging (`0-7`, `8-30`, `30+` days), `GET /api/recovery` sorted by overdue amount x days, reminder links with balance + UPI deep link, 'Chase Today' UI with 1-by-1 'Remind All', and deterministic tests. |
 | 8 | Task 21: Mobile layout: bottom nav and central mic | P0 | C UI | pending | |
 | 9 | Task 31: Demo mode with offline fixtures | P0 | D Demo | pending | |
 | 10 | Task 6: Compile Tailwind; remove the CDN script | P1 | A Stabilize | pending | |

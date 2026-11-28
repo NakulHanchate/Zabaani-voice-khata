@@ -13,14 +13,21 @@ from typing import Iterator
 
 from app.config import get_database_path
 from app.models import (
+    AgingBucketsOut,
     CustomerLedgerOut,
     DailySummaryOut,
     ExtractedItem,
     LedgerSummaryOut,
+    RecoveryItemOut,
+    RecoveryOut,
     TransactionItemOut,
     TransactionOut,
 )
-from app.whatsapp import build_upi_payment_url, build_whatsapp_bill_url
+from app.whatsapp import (
+    build_recovery_reminder_url,
+    build_upi_payment_url,
+    build_whatsapp_bill_url,
+)
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 CURRENT_SCHEMA_VERSION = 2
@@ -358,9 +365,74 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                 )
 
 
+def _parse_iso_utc(value: str) -> datetime:
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _compute_fifo_aging(
+    tx_rows: list[sqlite3.Row],
+    reference_now: datetime | None = None,
+) -> tuple[AgingBucketsOut, float]:
+    """Apply payments FIFO against oldest credits and return aging buckets + overdue*days score."""
+    now = reference_now or datetime.now(timezone.utc)
+    chronological = sorted(tx_rows, key=lambda r: (r["created_at"], r["id"]))
+
+    credits: list[list[object]] = []  # [created_dt, remaining_paise]
+    for row in chronological:
+        amt = int(row["total_amount"])
+        if row["tx_type"] == "credit":
+            credits.append([_parse_iso_utc(row["created_at"]), amt])
+        else:
+            pay_rem = amt
+            for chunk in credits:
+                if pay_rem <= 0:
+                    break
+                rem = int(chunk[1])
+                if rem <= 0:
+                    continue
+                used = min(rem, pay_rem)
+                chunk[1] = rem - used
+                pay_rem -= used
+
+    b_0_7 = 0
+    b_8_30 = 0
+    b_30_plus = 0
+    oldest_days = 0
+    score_paise_days = 0
+
+    for created_dt, rem_obj in credits:
+        rem_paise = int(rem_obj)
+        if rem_paise <= 0:
+            continue
+        age_days = max(0, int((now - created_dt).total_seconds() // 86400))
+        oldest_days = max(oldest_days, age_days)
+        score_paise_days += rem_paise * age_days
+        if age_days <= 7:
+            b_0_7 += rem_paise
+        elif age_days <= 30:
+            b_8_30 += rem_paise
+        else:
+            b_30_plus += rem_paise
+
+    aging = AgingBucketsOut(
+        days_0_7=paise_to_rupees(b_0_7),
+        days_8_30=paise_to_rupees(b_8_30),
+        days_30_plus=paise_to_rupees(b_30_plus),
+        oldest_days=oldest_days,
+    )
+    priority_score = round(score_paise_days / 100.0, 2)
+    return aging, priority_score
+
+
 def _load_customer_transactions_and_paise(
     conn: sqlite3.Connection, customer_id: int
-) -> tuple[list[TransactionOut], int, int]:
+) -> tuple[list[TransactionOut], int, int, AgingBucketsOut, float]:
     tx_rows = conn.execute(
         """
         SELECT id, customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at
@@ -372,7 +444,7 @@ def _load_customer_transactions_and_paise(
     ).fetchall()
 
     if not tx_rows:
-        return [], 0, 0
+        return [], 0, 0, AgingBucketsOut(), 0.0
 
     tx_ids = [row["id"] for row in tx_rows]
     placeholders = ",".join("?" for _ in tx_ids)
@@ -419,13 +491,16 @@ def _load_customer_transactions_and_paise(
                 items=items_by_tx.get(row["id"], []),
             )
         )
-    return tx_list, credit_paise, paid_paise
+    aging, priority_score = _compute_fifo_aging(tx_rows)
+    return tx_list, credit_paise, paid_paise, aging, priority_score
 
 
 def _build_customer_out_and_balance_paise(
     conn: sqlite3.Connection, row: sqlite3.Row
-) -> tuple[CustomerLedgerOut, int]:
-    transactions, credit_paise, paid_paise = _load_customer_transactions_and_paise(conn, row["id"])
+) -> tuple[CustomerLedgerOut, int, float]:
+    transactions, credit_paise, paid_paise, aging, priority_score = _load_customer_transactions_and_paise(
+        conn, row["id"]
+    )
     balance_paise = credit_paise - paid_paise
     total_credit = paise_to_rupees(credit_paise)
     total_paid = paise_to_rupees(paid_paise)
@@ -446,13 +521,14 @@ def _build_customer_out_and_balance_paise(
         updated_at=row["updated_at"],
         whatsapp_url=whatsapp_url,
         upi_url=upi_url,
+        aging=aging,
         transactions=transactions,
     )
-    return out, balance_paise
+    return out, balance_paise, priority_score
 
 
 def _build_customer_out(conn: sqlite3.Connection, row: sqlite3.Row) -> CustomerLedgerOut:
-    out, _ = _build_customer_out_and_balance_paise(conn, row)
+    out, _, _ = _build_customer_out_and_balance_paise(conn, row)
     return out
 
 
@@ -465,8 +541,8 @@ def get_ledger_summary(search: str = "", db_path: Path | None = None) -> LedgerS
         ).fetchall()
 
         built = [_build_customer_out_and_balance_paise(conn, row) for row in all_rows]
-        all_customers = [cust for cust, _ in built]
-        total_receivable = paise_to_rupees(sum(max(bal_paise, 0) for _, bal_paise in built))
+        all_customers = [cust for cust, _, _ in built]
+        total_receivable = paise_to_rupees(sum(max(bal_paise, 0) for _, bal_paise, _ in built))
 
         if query:
             filtered = [
@@ -786,3 +862,67 @@ def get_daily_summary(db_path: Path | None = None) -> DailySummaryOut:
         total_receivable=summary.total_receivable,
         customer_count=summary.customer_count,
     )
+
+
+def get_recovery_list(
+    db_path: Path | None = None,
+    reference_now: datetime | None = None,
+) -> RecoveryOut:
+    """Return customers with positive pending balances sorted by overdue amount x days."""
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers"
+        ).fetchall()
+
+        candidates: list[tuple[int, float, int, RecoveryItemOut]] = []
+        total_pending_paise = 0
+        total_8_30_paise = 0
+        total_30_plus_paise = 0
+
+        for row in rows:
+            tx_rows = conn.execute(
+                """
+                SELECT id, customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at
+                FROM transactions
+                WHERE customer_id = ?
+                ORDER BY created_at DESC, id DESC
+                """,
+                (row["id"],),
+            ).fetchall()
+            credit_p = sum(int(r["total_amount"]) for r in tx_rows if r["tx_type"] == "credit")
+            paid_p = sum(int(r["total_amount"]) for r in tx_rows if r["tx_type"] == "payment")
+            bal_p = credit_p - paid_p
+            if bal_p <= 0:
+                continue
+
+            aging, priority_score = _compute_fifo_aging(tx_rows, reference_now=reference_now)
+            balance_rs = paise_to_rupees(bal_p)
+            total_pending_paise += bal_p
+            total_8_30_paise += rupees_to_paise(aging.days_8_30)
+            total_30_plus_paise += rupees_to_paise(aging.days_30_plus)
+
+            item = RecoveryItemOut(
+                customer_id=int(row["id"]),
+                name=row["name"],
+                balance=balance_rs,
+                oldest_days=aging.oldest_days,
+                priority_score=priority_score,
+                aging=aging,
+                whatsapp_reminder_url=build_recovery_reminder_url(
+                    customer_name=row["name"],
+                    balance=balance_rs,
+                    oldest_days=aging.oldest_days,
+                ),
+                upi_url=build_upi_payment_url(balance_rs),
+            )
+            candidates.append((bal_p, priority_score, aging.oldest_days, item))
+
+        # Primary sort: overdue amount x days descending; tie-break: oldest_days, then balance DESC
+        candidates.sort(key=lambda entry: (-entry[1], -entry[2], -entry[0], entry[3].name.lower()))
+        items = [entry[3] for entry in candidates]
+        return RecoveryOut(
+            items=items,
+            total_pending=paise_to_rupees(total_pending_paise),
+            total_8_30=paise_to_rupees(total_8_30_paise),
+            total_30_plus=paise_to_rupees(total_30_plus_paise),
+        )

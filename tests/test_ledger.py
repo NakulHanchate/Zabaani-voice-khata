@@ -256,5 +256,70 @@ def test_repo_excludes_secrets_and_db_and_fresh_db_seeds_from_code(tmp_path) -> 
     assert summary.total_receivable == 985.0
 
 
+def test_fifo_aging_buckets_and_recovery_priority(tmp_path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.db import get_connection, get_recovery_list
+
+    db = tmp_path / "aging.db"
+    init_db(db_path=db, seed=False)
+    ref_now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+
+    with get_connection(db) as conn:
+        # Customer A: ₹200 (40d ago) + ₹300 (15d ago) + ₹100 (2d ago), paid ₹250 (1d ago).
+        # FIFO consumes ₹200 (40d) + ₹50 of 15d -> remaining: ₹250 (15d -> 8_30), ₹100 (2d -> 0_7).
+        conn.execute(
+            "INSERT INTO customers (id, name, normalized_name, created_at, updated_at) VALUES (1, 'Asha', 'asha', ?, ?)",
+            ((ref_now - timedelta(days=40)).isoformat(), ref_now.isoformat()),
+        )
+        for offset_days, tx_type, paise in (
+            (40, "credit", 20000),
+            (15, "credit", 30000),
+            (2, "credit", 10000),
+            (1, "payment", 25000),
+        ):
+            conn.execute(
+                "INSERT INTO transactions (customer_id, tx_type, total_amount, created_at) VALUES (1, ?, ?, ?)",
+                (tx_type, paise, (ref_now - timedelta(days=offset_days)).isoformat()),
+            )
+
+        # Customer B: ₹150 (35d ago) -> higher amount*days than low, lower than Asha (250*15+100*2=3950 vs 150*35=5250!)
+        conn.execute(
+            "INSERT INTO customers (id, name, normalized_name, created_at, updated_at) VALUES (2, 'Babu', 'babu', ?, ?)",
+            ((ref_now - timedelta(days=35)).isoformat(), ref_now.isoformat()),
+        )
+        conn.execute(
+            "INSERT INTO transactions (customer_id, tx_type, total_amount, created_at) VALUES (2, 'credit', 15000, ?)",
+            ((ref_now - timedelta(days=35)).isoformat(),),
+        )
+
+        # Customer C: settled completely -> excluded from recovery chase list
+        conn.execute(
+            "INSERT INTO customers (id, name, normalized_name, created_at, updated_at) VALUES (3, 'Chitra', 'chitra', ?, ?)",
+            ((ref_now - timedelta(days=10)).isoformat(), ref_now.isoformat()),
+        )
+        conn.execute(
+            "INSERT INTO transactions (customer_id, tx_type, total_amount, created_at) VALUES (3, 'credit', 10000, ?)",
+            ((ref_now - timedelta(days=10)).isoformat(),),
+        )
+        conn.execute(
+            "INSERT INTO transactions (customer_id, tx_type, total_amount, created_at) VALUES (3, 'payment', 10000, ?)",
+            ((ref_now - timedelta(days=1)).isoformat(),),
+        )
+
+    rec = get_recovery_list(db_path=db, reference_now=ref_now)
+    assert [item.name for item in rec.items] == ["Babu", "Asha"]  # 5250 > 3950
+    babu, asha = rec.items[0], rec.items[1]
+    assert babu.balance == 150.0 and babu.aging.days_30_plus == 150.0 and babu.oldest_days == 35
+    assert asha.balance == 350.0
+    assert asha.aging.days_30_plus == 0.0
+    assert asha.aging.days_8_30 == 250.0
+    assert asha.aging.days_0_7 == 100.0
+    assert asha.oldest_days == 15
+    assert rec.total_pending == 500.0
+    assert rec.total_8_30 == 250.0
+    assert rec.total_30_plus == 150.0
+
+
+
 
 

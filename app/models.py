@@ -76,6 +76,15 @@ class TransactionOut(BaseModel):
     items: list[TransactionItemOut] = Field(default_factory=list)
 
 
+class AgingBucketsOut(BaseModel):
+    """FIFO overdue aging buckets in INR for a customer's unpaid credits."""
+
+    days_0_7: float = 0.0
+    days_8_30: float = 0.0
+    days_30_plus: float = 0.0
+    oldest_days: int = 0
+
+
 class CustomerLedgerOut(BaseModel):
     """Customer summary with running balance and transaction history."""
 
@@ -88,7 +97,30 @@ class CustomerLedgerOut(BaseModel):
     updated_at: str
     whatsapp_url: str = ""
     upi_url: str = ""
+    aging: AgingBucketsOut = Field(default_factory=AgingBucketsOut)
     transactions: list[TransactionOut] = Field(default_factory=list)
+
+
+class RecoveryItemOut(BaseModel):
+    """Prioritized overdue collection target for the 'Chase today' view."""
+
+    customer_id: int
+    name: str
+    balance: float
+    oldest_days: int
+    priority_score: float
+    aging: AgingBucketsOut
+    whatsapp_reminder_url: str
+    upi_url: str = ""
+
+
+class RecoveryOut(BaseModel):
+    """Prioritized overdue recovery response payload."""
+
+    items: list[RecoveryItemOut]
+    total_pending: float
+    total_8_30: float
+    total_30_plus: float
 
 
 class DailySummaryOut(BaseModel):

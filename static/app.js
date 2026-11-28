@@ -48,6 +48,10 @@ const state = {
   speechUnlocked: false,
   pendingDeleteCustomer: null,
   deleteDialogTrigger: null,
+  recoveryItems: [],
+  recoveryCursor: 0,
+  lastRecoveryPayload: null,
+  remindedIds: new Set(),
 };
 
 const els = {
@@ -123,6 +127,11 @@ const els = {
   confirmDeleteCustomerBtn: document.getElementById('confirm-delete-customer-btn'),
   ledgerSection: document.getElementById('ledger-section'),
   ledgerCountSummary: document.getElementById('ledger-count-summary'),
+  recoverySection: document.getElementById('recovery-section'),
+  recoverySummaryText: document.getElementById('recovery-summary-text'),
+  remindAllBtn: document.getElementById('remind-all-btn'),
+  recoveryList: document.getElementById('recovery-list'),
+  recoveryEmpty: document.getElementById('recovery-empty'),
   toggleAllBtn: document.getElementById('toggle-all-btn'),
   ledgerSearchForm: document.getElementById('ledger-search-form'),
   customerSearchInput: document.getElementById('customer-search'),
@@ -567,7 +576,10 @@ async function handleVoiceResponse(payload) {
   renderResultCard(payload);
   speakText(payload.spoken_reply, payload.tts_locale || 'hi-IN');
   announce(payload.spoken_reply || 'Khata updated');
-  await loadLedger(state.searchQuery, payload.customer?.id ?? null);
+  await Promise.all([
+    loadLedger(state.searchQuery, payload.customer?.id ?? null),
+    loadRecovery(),
+  ]);
 }
 
 function renderResultCard(payload) {
@@ -951,6 +963,121 @@ async function loadLedger(search = '', openCustomerId = null) {
   }
 }
 
+function updateRemindAllButton() {
+  if (!els.remindAllBtn) return;
+  const items = state.recoveryItems || [];
+  if (items.length === 0) {
+    els.remindAllBtn.hidden = true;
+    return;
+  }
+  els.remindAllBtn.hidden = false;
+  if (state.recoveryCursor >= items.length) {
+    els.remindAllBtn.textContent = 'Start Reminders Over (1 by 1)';
+    return;
+  }
+  if (state.recoveryCursor === 0) {
+    els.remindAllBtn.textContent = `Remind All (${items.length}, 1 by 1)`;
+  } else {
+    const nextItem = items[state.recoveryCursor];
+    els.remindAllBtn.textContent = `Remind Next: ${nextItem.name} (${state.recoveryCursor + 1}/${items.length})`;
+  }
+}
+
+function renderRecoveryList(data) {
+  if (!els.recoveryList || !els.recoveryEmpty || !els.recoverySummaryText) return;
+  const items = Array.isArray(data.items) ? data.items : [];
+  state.recoveryItems = items;
+  if (state.recoveryCursor > items.length) {
+    state.recoveryCursor = 0;
+  }
+
+  els.recoverySummaryText.textContent =
+    `${items.length} pending · 8–30d: ${formatInr(data.total_8_30 || 0)} · 30+d: ${formatInr(data.total_30_plus || 0)}`;
+
+  if (items.length === 0) {
+    els.recoveryList.replaceChildren();
+    els.recoveryEmpty.hidden = false;
+    updateRemindAllButton();
+    return;
+  }
+
+  els.recoveryEmpty.hidden = true;
+  const rows = items.map((item) => {
+    const row = document.createElement('div');
+    row.className = 'rounded-2xl border border-stone-200 bg-stone-50 p-3 flex flex-wrap items-center justify-between gap-2.5';
+
+    const info = document.createElement('div');
+    info.className = 'space-y-1';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'flex flex-wrap items-center gap-2';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'text-sm font-extrabold text-zinc-900';
+    nameEl.textContent = item.name;
+
+    const amtEl = document.createElement('span');
+    amtEl.className = 'text-sm font-extrabold text-[#9A3412] tabular-nums';
+    amtEl.textContent = formatInr(item.balance);
+
+    const ageChip = document.createElement('span');
+    if (item.aging.days_30_plus > 0) {
+      ageChip.className = 'px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-red-100 text-red-900 border border-red-300';
+      ageChip.textContent = `30+ days overdue (${item.oldest_days}d)`;
+    } else if (item.aging.days_8_30 > 0) {
+      ageChip.className = 'px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-amber-100 text-amber-950 border border-amber-300';
+      ageChip.textContent = `8–30 days (${item.oldest_days}d)`;
+    } else {
+      ageChip.className = 'px-2 py-0.5 rounded-md text-[11px] font-bold bg-stone-200 text-zinc-800 border border-stone-300';
+      ageChip.textContent = `0–7 days (${item.oldest_days}d)`;
+    }
+
+    titleRow.append(nameEl, amtEl, ageChip);
+    if (state.remindedIds.has(item.customer_id)) {
+      const doneChip = document.createElement('span');
+      doneChip.className = 'px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300';
+      doneChip.textContent = 'Opened';
+      titleRow.appendChild(doneChip);
+    }
+
+    const bucketDetail = document.createElement('p');
+    bucketDetail.className = 'text-[11px] font-medium text-zinc-600 tabular-nums';
+    bucketDetail.textContent =
+      `0–7d: ${formatInr(item.aging.days_0_7)} · 8–30d: ${formatInr(item.aging.days_8_30)} · 30+d: ${formatInr(item.aging.days_30_plus)}`;
+
+    info.append(titleRow, bucketDetail);
+
+    const waBtn = document.createElement('a');
+    waBtn.href = item.whatsapp_reminder_url;
+    waBtn.target = '_blank';
+    waBtn.rel = 'noopener noreferrer';
+    waBtn.className =
+      'min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-bold shadow-xs';
+    waBtn.textContent = `WhatsApp Reminder (${item.name})`;
+    waBtn.addEventListener('click', () => {
+      state.remindedIds.add(item.customer_id);
+      renderRecoveryList({ ...data, items });
+    });
+
+    row.append(info, waBtn);
+    return row;
+  });
+
+  els.recoveryList.replaceChildren(...rows);
+  updateRemindAllButton();
+}
+
+async function loadRecovery() {
+  if (!els.recoverySection) return;
+  try {
+    const data = await fetchJson('/api/recovery', {}, 8_000);
+    state.lastRecoveryPayload = data;
+    renderRecoveryList(data);
+  } catch {
+    // Non-fatal UI panel refresh
+  }
+}
+
 async function undoTransaction(transactionId) {
   try {
     const res = await fetchJson(`/api/transactions/${transactionId}`, { method: 'DELETE' }, 8_000);
@@ -971,7 +1098,10 @@ async function undoTransaction(transactionId) {
         : 'Entry undone and removed from ledger.';
     }
     announce('Transaction removed and balance reverted.');
-    await loadLedger(state.searchQuery, res.customer?.id ?? null);
+    await Promise.all([
+      loadLedger(state.searchQuery, res.customer?.id ?? null),
+      loadRecovery(),
+    ]);
   } catch (err) {
     showFeedback(err.message || 'Could not undo entry.');
   }
@@ -1014,7 +1144,10 @@ async function saveEditedAmount(transactionId, newAmount) {
     els.resultReply.textContent = updatedReply;
     speakText(updatedReply, state.lastTtsLocale);
     announce(updatedReply);
-    await loadLedger(state.searchQuery, res.customer?.id ?? null);
+    await Promise.all([
+      loadLedger(state.searchQuery, res.customer?.id ?? null),
+      loadRecovery(),
+    ]);
   } catch (err) {
     showFeedback(err.message || 'Could not update amount.');
   }
@@ -1033,7 +1166,7 @@ async function removeCustomer(customerId, customerName) {
       els.resultUpiQrBtn.hidden = true;
     }
     announce(`Deleted ${customerName}'s khata.`);
-    await loadLedger(state.searchQuery);
+    await Promise.all([loadLedger(state.searchQuery), loadRecovery()]);
     const firstSummary = els.ledgerList.querySelector('details > summary');
     if (firstSummary) {
       firstSummary.focus();
@@ -1119,7 +1252,7 @@ async function refreshApiStatus() {
 
 async function initApp() {
   await refreshApiStatus();
-  await loadLedger('');
+  await Promise.all([loadLedger(''), loadRecovery()]);
 }
 
 function clearKeyInputError() {
@@ -1409,6 +1542,28 @@ els.ledgerList.addEventListener(
   },
   { capture: true },
 );
+
+if (els.remindAllBtn) {
+  els.remindAllBtn.addEventListener('click', () => {
+    const items = state.recoveryItems || [];
+    if (items.length === 0) return;
+    if (state.recoveryCursor >= items.length) {
+      state.recoveryCursor = 0;
+      state.remindedIds.clear();
+    }
+    const current = items[state.recoveryCursor];
+    if (!current?.whatsapp_reminder_url) return;
+    window.open(current.whatsapp_reminder_url, '_blank', 'noopener,noreferrer');
+    state.remindedIds.add(current.customer_id);
+    state.recoveryCursor += 1;
+    announce(`Opened WhatsApp reminder for ${current.name} (${state.recoveryCursor} of ${items.length}).`);
+    if (state.lastRecoveryPayload) {
+      renderRecoveryList(state.lastRecoveryPayload);
+    } else {
+      updateRemindAllButton();
+    }
+  });
+}
 
 if ('speechSynthesis' in window) {
   window.speechSynthesis.getVoices();

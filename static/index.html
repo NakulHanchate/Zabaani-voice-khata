@@ -438,6 +438,31 @@
         <p class="text-sm text-zinc-600">Tap the microphone above and say a customer's name to create an entry.</p>
       </div>
     </section>
+
+    <!-- Smart Recovery: Chase Today (Overdue Aging & Priority List) -->
+    <section id="recovery-section" aria-labelledby="recovery-heading" class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 id="recovery-heading" class="text-lg font-extrabold text-zinc-900">Chase Today · Smart Recovery</h2>
+          <p id="recovery-summary-text" class="text-xs font-medium text-zinc-600">
+            Prioritized by overdue balance × days
+          </p>
+        </div>
+        <button
+          type="button"
+          id="remind-all-btn"
+          hidden
+          class="min-h-[44px] px-4 py-2 rounded-xl bg-[#047857] hover:bg-[#065F46] text-white text-xs font-extrabold shadow-xs"
+        >
+          Remind All (1 by 1)
+        </button>
+      </div>
+
+      <div id="recovery-list" class="space-y-2.5"></div>
+      <p id="recovery-empty" hidden class="text-xs font-medium text-zinc-600">
+        All customer accounts are settled. Nobody to chase right now.
+      </p>
+    </section>
   </main>
 
   <footer class="border-t border-stone-300 bg-white mt-8">

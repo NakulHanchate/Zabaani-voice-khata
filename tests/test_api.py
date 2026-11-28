@@ -558,6 +558,38 @@ def test_delete_customer_confirmation_dialog_contract(client: TestClient) -> Non
     assert "trigger.focus()" in js
 
 
+def test_recovery_endpoint_and_chase_today_ui(client: TestClient) -> None:
+    res = client.get("/api/recovery")
+    assert res.status_code == 200
+    data = res.json()
+
+    # Seeded data produces deterministic 0-7 bucket recovery order: Priya (425), Ramesh (380), Suresh (180)
+    assert [item["name"] for item in data["items"]] == ["Priya", "Ramesh", "Suresh"]
+    assert data["total_pending"] == 985.0
+    assert data["total_8_30"] == 0.0
+    assert data["total_30_plus"] == 0.0
+
+    priya = data["items"][0]
+    assert priya["balance"] == 425.0
+    assert priya["aging"]["days_0_7"] == 425.0
+    assert priya["aging"]["days_8_30"] == 0.0
+    assert priya["aging"]["days_30_plus"] == 0.0
+    decoded_msg = unquote(priya["whatsapp_reminder_url"].split("text=", 1)[1])
+    assert "Priya" in decoded_msg
+    assert "425" in decoded_msg
+    assert "upi://pay?pa=" in decoded_msg
+
+    # Verify UI markup & single-step Remind All logic
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    assert 'id="recovery-section"' in html
+    assert 'id="remind-all-btn"' in html
+    assert "Chase Today" in html
+    assert ".innerHTML" not in js
+    assert "state.recoveryCursor += 1" in js
+
+
+
 
 
 
