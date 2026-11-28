@@ -65,6 +65,8 @@ const state = {
   deleteDialogTrigger: null,
   toastTimerId: null,
   toastUndoTxId: null,
+  amountAnimFrameId: null,
+  lastDisplayedAmount: 0,
   recoveryItems: [],
   recoveryCursor: 0,
   lastRecoveryPayload: null,
@@ -302,6 +304,39 @@ function isLikelyValidApiKey(key) {
 
 function formatInr(value) {
   return inrFormatter.format(Number(value) || 0);
+}
+
+function animateAmountDisplay(el, targetValue, startValue = 0) {
+  if (!el) return;
+  const target = Number(targetValue) || 0;
+  const start = Number(startValue) || 0;
+  if (state.amountAnimFrameId) {
+    cancelAnimationFrame(state.amountAnimFrameId);
+    state.amountAnimFrameId = null;
+  }
+  const prefersReduced =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (prefersReduced || Math.abs(target - start) < 0.01) {
+    el.textContent = formatInr(target);
+    return;
+  }
+  const durationMs = 280;
+  const startedAt = performance.now();
+  const step = (now) => {
+    const elapsed = now - startedAt;
+    const progress = Math.min(1, elapsed / durationMs);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const current = start + (target - start) * eased;
+    el.textContent = formatInr(current);
+    if (progress < 1) {
+      state.amountAnimFrameId = requestAnimationFrame(step);
+    } else {
+      el.textContent = formatInr(target);
+      state.amountAnimFrameId = null;
+    }
+  };
+  state.amountAnimFrameId = requestAnimationFrame(step);
 }
 
 function formatDate(isoString) {
@@ -1154,7 +1189,10 @@ function renderResultCard(payload) {
         ? `${payload.customer_name}'s Khata`
         : 'Voice Entry';
   els.resultAmountLabel.textContent = badgeMeta.amountLabel;
-  els.resultAmount.textContent = formatInr(payload.total_amount);
+  const prevAmt = state.lastDisplayedAmount || 0;
+  const nextAmt = Number(payload.total_amount) || 0;
+  animateAmountDisplay(els.resultAmount, nextAmt, prevAmt);
+  state.lastDisplayedAmount = nextAmt;
   els.resultTranscript.textContent = payload.transcript ? `“${payload.transcript}”` : '—';
   const suggestions = Array.isArray(payload.suggestions) ? payload.suggestions : [];
   const showConfirmNew = Boolean(payload.can_confirm_new && payload.customer_name);
@@ -1223,8 +1261,10 @@ function renderResultCard(payload) {
 
   // Render itemized breakdown safely via DOM nodes (zero innerHTML sinks)
   if (Array.isArray(payload.items) && payload.items.length > 0) {
-    const rows = payload.items.map((item) => {
+    const rows = payload.items.map((item, idx) => {
       const tr = document.createElement('tr');
+      tr.className = 'bill-item-row';
+      tr.style.setProperty('--sibling-index', String(idx));
       const tdName = document.createElement('td');
       tdName.className = 'py-2 px-3 font-medium text-zinc-900';
       const nameWrap = document.createElement('span');

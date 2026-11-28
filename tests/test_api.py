@@ -1302,6 +1302,18 @@ def test_branding_logo_devanagari_wordmark_and_theme_colors(client: TestClient) 
     assert any(icon["sizes"] == "192x192" for icon in manifest["icons"])
 
 
+def test_extracted_item_stagger_and_amount_count_animations_respect_reduced_motion(client: TestClient) -> None:
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+    assert "@keyframes item-reveal" in css
+    assert ".bill-item-row" in css
+    assert "sibling-index()" in css and "@supports" in css
+    assert "prefers-reduced-motion: reduce" in css
+    assert "animateAmountDisplay" in js
+    assert "--sibling-index" in js
+    assert "(prefers-reduced-motion: reduce)" in js
+
+
 
 
 
