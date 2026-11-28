@@ -183,6 +183,14 @@ class WeeklySummaryOut(BaseModel):
     daily_series: list[DailySeriesPoint] = Field(default_factory=list)
 
 
+class DashboardOut(BaseModel):
+    """Unified dashboard metrics: today's KPIs, 7-day series, and top debtors."""
+
+    today: DailySummaryOut
+    daily_series: list[DailySeriesPoint] = Field(default_factory=list)
+    top_debtors: list[dict[str, object]] = Field(default_factory=list)
+
+
 class TransactionAmountUpdate(BaseModel):
     """Inline amount edit payload for fixing a misheard transaction figure."""
 

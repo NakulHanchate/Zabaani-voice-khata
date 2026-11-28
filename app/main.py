@@ -45,6 +45,7 @@ from app.db import (
     get_weekly_summary,
     init_db,
     paise_to_rupees,
+    query_top_debtors,
     record_credit_entry,
     record_payment_entry,
     rupees_to_paise,
@@ -63,6 +64,7 @@ from app.models import (
     CustomerLedgerOut,
     CustomerUpdate,
     DailySummaryOut,
+    DashboardOut,
     ExtractedItem,
     ImportCommitRequest,
     ImportPhotoResponse,
@@ -864,6 +866,16 @@ async def today_summary() -> DailySummaryOut:
 async def weekly_summary() -> WeeklySummaryOut:
     """Return rolling 7-day credit, payments, daily series, and pending receivable total."""
     return get_weekly_summary()
+
+
+@app.get("/api/dashboard", response_model=DashboardOut)
+async def dashboard_overview() -> DashboardOut:
+    """Return today's KPIs, 7-day credit/payment series, and top debtors."""
+    return DashboardOut(
+        today=get_daily_summary(),
+        daily_series=get_weekly_summary().daily_series,
+        top_debtors=query_top_debtors(limit=5),
+    )
 
 
 @app.get("/api/recovery", response_model=RecoveryOut)

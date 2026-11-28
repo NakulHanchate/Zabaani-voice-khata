@@ -1125,6 +1125,30 @@ def test_weekly_summary_endpoint_and_voice_intent(
     assert 'id="weekly-summary-section"' in client.get("/").text
 
 
+def test_dashboard_kpi_series_top_debtors_and_svg_chart(client: TestClient) -> None:
+    dash = client.get("/api/dashboard")
+    assert dash.status_code == 200
+    data = dash.json()
+    assert data["today"]["total_receivable"] == 985.0
+    assert len(data["daily_series"]) == 7
+    # Top debtors ordered by highest pending balance
+    assert [d["name"] for d in data["top_debtors"]] == ["Priya", "Ramesh", "Suresh"]
+    assert data["top_debtors"][0]["balance"] == 425.0
+
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    assert 'id="dashboard-section"' in html
+    assert 'id="kpi-credit-today"' in html
+    assert 'id="kpi-paid-today"' in html
+    assert 'id="kpi-total-pending"' in html
+    assert 'id="dashboard-svg-chart"' in html
+    assert 'id="top-debtors-list"' in html
+    assert 'min-h-[78px]' in html and 'h-[180px]' in html  # Reserved dimensions prevent CLS
+    assert "renderDashboardSvgChart" in js
+    assert ".innerHTML" not in js
+
+
+
 
 
 

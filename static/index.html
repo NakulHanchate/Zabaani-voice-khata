@@ -564,6 +564,64 @@
       </div>
     </section>
 
+    <!-- Shop Dashboard: Today's KPIs, 7-Day SVG Chart & Top Debtors -->
+    <section id="dashboard-section" aria-labelledby="dashboard-heading" class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="dashboard-heading" class="text-lg font-extrabold text-zinc-900">Shop Dashboard</h2>
+          <p class="text-xs font-medium text-zinc-600">Today’s udhaar vs jama and 7-day trend</p>
+        </div>
+        <div class="flex items-center gap-3 text-xs font-bold text-zinc-700" aria-hidden="true">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-3 h-3 rounded-xs bg-[#C2410C] inline-block"></span>
+            Udhaar
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-3 h-3 rounded-xs bg-[#047857] inline-block"></span>
+            Jama
+          </span>
+        </div>
+      </div>
+
+      <!-- Fixed-height KPI cards to prevent layout shift -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div class="rounded-2xl bg-orange-50 border border-orange-200 p-3.5 min-h-[78px]">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-[#9A3412]">Today's Udhaar</p>
+          <p id="kpi-credit-today" class="text-xl font-extrabold text-zinc-900 tabular-nums mt-0.5">₹0</p>
+        </div>
+        <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 min-h-[78px]">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-900">Today's Jama</p>
+          <p id="kpi-paid-today" class="text-xl font-extrabold text-zinc-900 tabular-nums mt-0.5">₹0</p>
+        </div>
+        <div class="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 min-h-[78px]">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-amber-900">Total Pending</p>
+          <p id="kpi-total-pending" class="text-xl font-extrabold text-[#B45309] tabular-nums mt-0.5">₹0</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+        <!-- Inline SVG 7-Day Credit vs Payment Chart -->
+        <div class="md:col-span-2 rounded-2xl border border-stone-200 bg-stone-50 p-3">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-600 mb-2">7-Day Udhaar vs Jama</p>
+          <div id="dashboard-chart-wrap" class="w-full h-[180px]">
+            <svg
+              id="dashboard-svg-chart"
+              viewBox="0 0 420 180"
+              role="img"
+              aria-label="7-day credit and payment bar chart"
+              class="w-full h-full text-zinc-700"
+            ></svg>
+          </div>
+        </div>
+
+        <!-- Top Debtors List -->
+        <div class="rounded-2xl border border-stone-200 bg-stone-50 p-3 flex flex-col">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-600 mb-2">Top Debtors</p>
+          <ul id="top-debtors-list" class="space-y-1.5 min-h-[140px] flex-1"></ul>
+        </div>
+      </div>
+    </section>
+
     <!-- Weekly Summary Card -->
     <section id="weekly-summary-section" aria-labelledby="weekly-summary-heading" class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">

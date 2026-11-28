@@ -150,6 +150,12 @@ const els = {
   ledgerSection: document.getElementById('ledger-section'),
   ledgerCountSummary: document.getElementById('ledger-count-summary'),
   recoverySection: document.getElementById('recovery-section'),
+  dashboardSection: document.getElementById('dashboard-section'),
+  kpiCreditToday: document.getElementById('kpi-credit-today'),
+  kpiPaidToday: document.getElementById('kpi-paid-today'),
+  kpiTotalPending: document.getElementById('kpi-total-pending'),
+  dashboardSvgChart: document.getElementById('dashboard-svg-chart'),
+  topDebtorsList: document.getElementById('top-debtors-list'),
   weeklySummarySection: document.getElementById('weekly-summary-section'),
   weeklyRangeLabel: document.getElementById('weekly-range-label'),
   weeklyCreditTotal: document.getElementById('weekly-credit-total'),
@@ -807,7 +813,7 @@ async function handleVoiceResponse(payload) {
   await Promise.all([
     loadLedger(state.searchQuery, payload.customer?.id ?? null),
     loadRecovery(),
-    loadWeeklySummary(),
+    loadWeeklySummary(), loadDashboard(),
   ]);
 }
 
@@ -1440,6 +1446,149 @@ async function loadWeeklySummary() {
   }
 }
 
+function renderDashboardSvgChart(series) {
+  const svg = els.dashboardSvgChart;
+  if (!svg) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const days = Array.isArray(series) ? series : [];
+
+  const padL = 46;
+  const padR = 10;
+  const padT = 14;
+  const padB = 28;
+  const chartW = 420 - padL - padR;
+  const chartH = 180 - padT - padB;
+
+  const rawMax = days.reduce((acc, d) => Math.max(acc, Number(d.credit) || 0, Number(d.paid) || 0), 0);
+  const niceMax = rawMax <= 0 ? 100 : Math.ceil(rawMax / 50) * 50;
+
+  const nodes = [];
+  // Horizontal Y gridlines & axis labels (0, mid, max) in currentColor for light/dark readability
+  for (const frac of [0, 0.5, 1]) {
+    const val = Math.round(niceMax * frac);
+    const y = padT + chartH - frac * chartH;
+
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', String(padL));
+    line.setAttribute('x2', String(420 - padR));
+    line.setAttribute('y1', y.toFixed(1));
+    line.setAttribute('y2', y.toFixed(1));
+    line.setAttribute('stroke', 'currentColor');
+    line.setAttribute('stroke-opacity', frac === 0 ? '0.45' : '0.18');
+    if (frac > 0) line.setAttribute('stroke-dasharray', '3 3');
+    nodes.push(line);
+
+    const lbl = document.createElementNS(ns, 'text');
+    lbl.setAttribute('x', String(padL - 6));
+    lbl.setAttribute('y', (y + 3.5).toFixed(1));
+    lbl.setAttribute('text-anchor', 'end');
+    lbl.setAttribute('font-size', '10');
+    lbl.setAttribute('fill', 'currentColor');
+    lbl.textContent = `₹${val}`;
+    nodes.push(lbl);
+  }
+
+  // Y & X axis spines
+  const yAxis = document.createElementNS(ns, 'line');
+  yAxis.setAttribute('x1', String(padL));
+  yAxis.setAttribute('x2', String(padL));
+  yAxis.setAttribute('y1', String(padT));
+  yAxis.setAttribute('y2', String(padT + chartH));
+  yAxis.setAttribute('stroke', 'currentColor');
+  yAxis.setAttribute('stroke-opacity', '0.45');
+  nodes.push(yAxis);
+
+  const count = Math.max(days.length, 1);
+  const slotW = chartW / count;
+  const barW = Math.min(16, Math.max(8, (slotW - 12) / 2));
+
+  days.forEach((day, idx) => {
+    const cx = padL + idx * slotW + slotW / 2;
+    const creditVal = Number(day.credit) || 0;
+    const paidVal = Number(day.paid) || 0;
+
+    const creditH = (creditVal / niceMax) * chartH;
+    const paidH = (paidVal / niceMax) * chartH;
+
+    const cRect = document.createElementNS(ns, 'rect');
+    cRect.setAttribute('x', (cx - barW - 1.5).toFixed(1));
+    cRect.setAttribute('y', (padT + chartH - creditH).toFixed(1));
+    cRect.setAttribute('width', barW.toFixed(1));
+    cRect.setAttribute('height', Math.max(creditH, creditVal > 0 ? 2 : 0).toFixed(1));
+    cRect.setAttribute('rx', '2');
+    cRect.setAttribute('fill', '#c2410c');
+    nodes.push(cRect);
+
+    const pRect = document.createElementNS(ns, 'rect');
+    pRect.setAttribute('x', (cx + 1.5).toFixed(1));
+    pRect.setAttribute('y', (padT + chartH - paidH).toFixed(1));
+    pRect.setAttribute('width', barW.toFixed(1));
+    pRect.setAttribute('height', Math.max(paidH, paidVal > 0 ? 2 : 0).toFixed(1));
+    pRect.setAttribute('rx', '2');
+    pRect.setAttribute('fill', '#047857');
+    nodes.push(pRect);
+
+    const dayText = document.createElementNS(ns, 'text');
+    dayText.setAttribute('x', cx.toFixed(1));
+    dayText.setAttribute('y', String(padT + chartH + 16));
+    dayText.setAttribute('text-anchor', 'middle');
+    dayText.setAttribute('font-size', '10');
+    dayText.setAttribute('font-weight', '600');
+    dayText.setAttribute('fill', 'currentColor');
+    dayText.textContent = day.label || day.date.slice(5);
+    nodes.push(dayText);
+  });
+
+  svg.setAttribute('aria-label', `7-day credit vs payment chart up to ${formatInr(niceMax)}`);
+  svg.replaceChildren(...nodes);
+}
+
+function renderTopDebtors(debtors) {
+  if (!els.topDebtorsList) return;
+  const list = Array.isArray(debtors) ? debtors : [];
+  if (list.length === 0) {
+    const li = document.createElement('li');
+    li.className = 'text-xs text-zinc-600 py-2';
+    li.textContent = 'No pending debtors right now.';
+    els.topDebtorsList.replaceChildren(li);
+    return;
+  }
+
+  const items = list.map((d, idx) => {
+    const li = document.createElement('li');
+    li.className = 'flex items-center justify-between gap-2 rounded-xl bg-white border border-stone-200 px-2.5 py-2 text-xs';
+    const left = document.createElement('span');
+    left.className = 'font-bold text-zinc-900 truncate';
+    left.textContent = `${idx + 1}. ${d.name}`;
+    const right = document.createElement('span');
+    right.className = 'font-extrabold text-[#9A3412] tabular-nums shrink-0';
+    right.textContent = formatInr(d.balance);
+    li.append(left, right);
+    return li;
+  });
+  els.topDebtorsList.replaceChildren(...items);
+}
+
+async function loadDashboard() {
+  if (!els.dashboardSection) return;
+  try {
+    const data = await fetchJson('/api/dashboard', {}, 8_000);
+    if (els.kpiCreditToday && data.today) {
+      els.kpiCreditToday.textContent = formatInr(data.today.total_credit_today);
+    }
+    if (els.kpiPaidToday && data.today) {
+      els.kpiPaidToday.textContent = formatInr(data.today.total_paid_today);
+    }
+    if (els.kpiTotalPending && data.today) {
+      els.kpiTotalPending.textContent = formatInr(data.today.total_receivable);
+    }
+    renderDashboardSvgChart(data.daily_series);
+    renderTopDebtors(data.top_debtors);
+  } catch {
+    // Keep stable layout on offline dashboard error
+  }
+}
+
 function renderPhotoImportPreview() {
   if (!els.photoImportPreview || !els.photoImportTbody) return;
   const rows = state.photoImportRows || [];
@@ -1524,7 +1673,7 @@ async function undoTransaction(transactionId) {
     await Promise.all([
       loadLedger(state.searchQuery, res.customer?.id ?? null),
       loadRecovery(),
-      loadWeeklySummary(),
+      loadWeeklySummary(), loadDashboard(),
     ]);
   } catch (err) {
     showFeedback(err.message || 'Could not undo entry.');
@@ -1571,7 +1720,7 @@ async function saveEditedAmount(transactionId, newAmount) {
     await Promise.all([
       loadLedger(state.searchQuery, res.customer?.id ?? null),
       loadRecovery(),
-      loadWeeklySummary(),
+      loadWeeklySummary(), loadDashboard(),
     ]);
   } catch (err) {
     showFeedback(err.message || 'Could not update amount.');
@@ -1591,7 +1740,7 @@ async function removeCustomer(customerId, customerName) {
       els.resultUpiQrBtn.hidden = true;
     }
     announce(`Deleted ${customerName}'s khata.`);
-    await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary()]);
+    await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary(), loadDashboard()]);
     const firstSummary = els.ledgerList.querySelector('details > summary');
     if (firstSummary) {
       firstSummary.focus();
@@ -1705,6 +1854,7 @@ function applyHashRoute(announceChange = false) {
     if (els.voiceSection) els.voiceSection.hidden = true;
     if (els.resultSection) els.resultSection.hidden = true;
     if (els.ledgerSection) els.ledgerSection.hidden = true;
+    if (els.dashboardSection) els.dashboardSection.hidden = true;
     if (els.recoverySection) els.recoverySection.hidden = true;
     if (els.weeklySummarySection) els.weeklySummarySection.hidden = true;
     if (els.askLedgerSection) els.askLedgerSection.hidden = true;
@@ -1732,6 +1882,7 @@ function applyHashRoute(announceChange = false) {
     els.resultSection.hidden = !(showHome && hasResult);
   }
   if (els.ledgerSection) els.ledgerSection.hidden = !(showHome || route === 'khata');
+  if (els.dashboardSection) els.dashboardSection.hidden = !(showHome || route === 'reports');
   if (els.weeklySummarySection) els.weeklySummarySection.hidden = !(showHome || route === 'reports');
   if (els.recoverySection) els.recoverySection.hidden = !(showHome || route === 'reports');
   if (els.askLedgerSection) els.askLedgerSection.hidden = !(showHome || route === 'reports');
@@ -1755,7 +1906,7 @@ async function initApp() {
   await refreshApiStatus();
   applyHashRoute(false);
   if (!state.pinRequired || state.pinAuthenticated) {
-    await Promise.all([loadLedger(''), loadRecovery(), loadWeeklySummary()]);
+    await Promise.all([loadLedger(''), loadRecovery(), loadWeeklySummary(), loadDashboard()]);
     void flushOfflineVoiceQueue();
   }
 }
@@ -1969,7 +2120,7 @@ if (els.pinAuthForm) {
       state.pinAuthenticated = true;
       applyHashRoute(false);
       announce('Khata unlocked.');
-      await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary()]);
+      await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary(), loadDashboard()]);
     } catch (err) {
       if (els.pinErrorText) {
         els.pinErrorText.textContent = err.message || 'Incorrect Shop PIN.';
@@ -2189,7 +2340,7 @@ if (els.confirmPhotoImportBtn) {
       if (els.photoImportInput) els.photoImportInput.value = '';
       renderPhotoImportPreview();
       announce(`Imported ${res.imported_count} customers into khata.`);
-      await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary()]);
+      await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary(), loadDashboard()]);
     } catch (err) {
       showFeedback(err.message || 'Could not commit imported rows.');
     } finally {
