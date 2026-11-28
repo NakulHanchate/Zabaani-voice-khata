@@ -1088,6 +1088,44 @@ def test_correct_last_voice_intent_updates_latest_and_handles_empty_ledger(
     assert empty_res["status"] == "needs_clarification"
 
 
+def test_weekly_summary_endpoint_and_voice_intent(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res = client.get("/api/summary/week")
+    assert res.status_code == 200
+    data = res.json()
+    # Seeded data: 240+140+525+680 = 1585 credit; 100+500 = 600 paid; 985 receivable
+    assert data["total_credit_week"] == 1585.0
+    assert data["total_paid_week"] == 600.0
+    assert data["total_receivable"] == 985.0
+    assert len(data["daily_series"]) == 7
+
+    def fake_weekly(phrase: str) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="weekly_summary",
+            customer_name="",
+            spoken_reply="Is hafte ka hisaab.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_weekly)
+    voice_res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaWeeklyKey12345"},
+        json={"text": "Is hafte ka hisaab batao"},
+    ).json()
+    assert voice_res["ok"] is True
+    assert voice_res["intent"] == "weekly_summary"
+    assert voice_res["weekly_summary"]["total_credit_week"] == 1585.0
+    assert "1,585" in voice_res["spoken_reply"]
+    assert "600" in voice_res["spoken_reply"]
+    assert "985" in voice_res["spoken_reply"]
+    assert 'id="weekly-summary-section"' in client.get("/").text
+
+
+
 
 
 

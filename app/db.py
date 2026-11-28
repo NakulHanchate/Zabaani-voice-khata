@@ -15,6 +15,7 @@ from app.config import get_database_path, get_default_credit_limit
 from app.models import (
     AgingBucketsOut,
     CustomerLedgerOut,
+    DailySeriesPoint,
     DailySummaryOut,
     ExtractedItem,
     LedgerSummaryOut,
@@ -22,6 +23,7 @@ from app.models import (
     RecoveryOut,
     TransactionItemOut,
     TransactionOut,
+    WeeklySummaryOut,
 )
 from app.whatsapp import (
     build_recovery_reminder_url,
@@ -1152,6 +1154,65 @@ def get_daily_summary(db_path: Path | None = None) -> DailySummaryOut:
         payment_count_today=payment_count_today,
         total_receivable=summary.total_receivable,
         customer_count=summary.customer_count,
+    )
+
+
+def get_weekly_summary(
+    db_path: Path | None = None,
+    reference_now: datetime | None = None,
+) -> WeeklySummaryOut:
+    """Aggregate rolling 7-day (IST) credit, payments, daily series, and total pending receivables."""
+    now_ist = (reference_now or datetime.now(timezone.utc)).astimezone(_IST)
+    end_date = now_ist.date()
+    start_date = end_date - timedelta(days=6)
+    summary = get_ledger_summary(db_path=db_path)
+
+    day_dates = [start_date + timedelta(days=i) for i in range(7)]
+    by_day: dict[str, list[int]] = {d.isoformat(): [0, 0] for d in day_dates}
+    credit_week_paise = 0
+    paid_week_paise = 0
+    credit_count = 0
+    payment_count = 0
+
+    with get_connection(db_path) as conn:
+        rows = conn.execute("SELECT tx_type, total_amount, created_at FROM transactions").fetchall()
+        for row in rows:
+            try:
+                tx_date = _parse_iso_utc(row["created_at"]).astimezone(_IST).date()
+            except Exception:
+                continue
+            if tx_date < start_date or tx_date > end_date:
+                continue
+            amt = int(row["total_amount"])
+            key = tx_date.isoformat()
+            if row["tx_type"] == "credit":
+                by_day[key][0] += amt
+                credit_week_paise += amt
+                credit_count += 1
+            else:
+                by_day[key][1] += amt
+                paid_week_paise += amt
+                payment_count += 1
+
+    series = [
+        DailySeriesPoint(
+            date=d.isoformat(),
+            label=d.strftime("%a"),
+            credit=paise_to_rupees(by_day[d.isoformat()][0]),
+            paid=paise_to_rupees(by_day[d.isoformat()][1]),
+        )
+        for d in day_dates
+    ]
+    return WeeklySummaryOut(
+        start_date=start_date.isoformat(),
+        end_date=end_date.isoformat(),
+        total_credit_week=paise_to_rupees(credit_week_paise),
+        total_paid_week=paise_to_rupees(paid_week_paise),
+        credit_count_week=credit_count,
+        payment_count_week=payment_count,
+        total_receivable=summary.total_receivable,
+        customer_count=summary.customer_count,
+        daily_series=series,
     )
 
 

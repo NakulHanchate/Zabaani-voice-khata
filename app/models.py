@@ -39,6 +39,7 @@ class VoiceExtraction(BaseModel):
         "record_payment",
         "check_balance",
         "daily_summary",
+        "weekly_summary",
         "correct_last",
         "unknown",
     ] = Field(
@@ -157,6 +158,29 @@ class DailySummaryOut(BaseModel):
     payment_count_today: int
     total_receivable: float
     customer_count: int
+
+
+class DailySeriesPoint(BaseModel):
+    """Single day credit vs payment point for weekly analytics chart."""
+
+    date: str
+    label: str
+    credit: float
+    paid: float
+
+
+class WeeklySummaryOut(BaseModel):
+    """7-day rolling (IST) credit, payment, daily breakdown, and pending balance."""
+
+    start_date: str
+    end_date: str
+    total_credit_week: float
+    total_paid_week: float
+    credit_count_week: int
+    payment_count_week: int
+    total_receivable: float
+    customer_count: int
+    daily_series: list[DailySeriesPoint] = Field(default_factory=list)
 
 
 class TransactionAmountUpdate(BaseModel):
@@ -283,6 +307,7 @@ class VoiceProcessResponse(BaseModel):
     shop_upi_id: str = ""
     shop_name: str = ""
     daily_summary: DailySummaryOut | None = None
+    weekly_summary: WeeklySummaryOut | None = None
     suggestions: list[str] = Field(default_factory=list)
     can_confirm_new: bool = False
     limit_warning: str = ""

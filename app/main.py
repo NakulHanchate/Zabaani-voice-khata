@@ -42,6 +42,7 @@ from app.db import (
     get_ledger_summary,
     get_recovery_list,
     get_total_receivable,
+    get_weekly_summary,
     init_db,
     paise_to_rupees,
     record_credit_entry,
@@ -73,6 +74,7 @@ from app.models import (
     TransactionAmountUpdate,
     VoiceExtraction,
     VoiceProcessResponse,
+    WeeklySummaryOut,
 )
 from app.whatsapp import build_upi_payment_url, build_whatsapp_bill_url, format_inr
 
@@ -238,6 +240,16 @@ _DAILY_SUMMARY_TEMPLATES = {
     "default": "Aaj ka hisaab: {credit} udhaar likha gaya aur {paid} jama hua. Kul baaki udhaar {rec} hai.",
 }
 
+_WEEKLY_SUMMARY_TEMPLATES = {
+    "en": "This week's 7-day summary: {credit} credit given, {paid} jama received. Total pending receivables: {rec}.",
+    "kn": "Ee vaarada hisab: {credit} udri, {paid} jama aagide. Ottu baki: {rec} ide.",
+    "ta": "Indha vaara kanakku: {credit} kadan, {paid} varavu. Motha baki {rec}.",
+    "te": "Ee vaaram hisab: {credit} udhaar, {paid} jama. Motham baki {rec}.",
+    "mr": "Hya athavadyacha hisheb: {credit} udhaar, {paid} jama. Ekun baki {rec}.",
+    "bn": "Ei soptaher hisab: {credit} baki, {paid} joma. Mot baki {rec}.",
+    "default": "Is hafte ka hisaab: {credit} udhaar diya gaya aur {paid} jama hua. Kul baaki pending {rec} hai.",
+}
+
 
 def _format_balance_reply(customer_name: str, balance: float, detected_language: str) -> str:
     """Build a natural spoken confirmation containing the exact SQLite balance."""
@@ -284,6 +296,17 @@ def _format_daily_summary_reply(summary: DailySummaryOut, detected_language: str
     rec_str = format_inr(summary.total_receivable)
     tpl = _DAILY_SUMMARY_TEMPLATES.get(
         detected_language, _DAILY_SUMMARY_TEMPLATES["default"]
+    )
+    return tpl.format(credit=credit_str, paid=paid_str, rec=rec_str)
+
+
+def _format_weekly_summary_reply(summary: WeeklySummaryOut, detected_language: str) -> str:
+    """Build a spoken 7-day summary covering credit, jama, and pending receivables."""
+    credit_str = format_inr(summary.total_credit_week)
+    paid_str = format_inr(summary.total_paid_week)
+    rec_str = format_inr(summary.total_receivable)
+    tpl = _WEEKLY_SUMMARY_TEMPLATES.get(
+        detected_language, _WEEKLY_SUMMARY_TEMPLATES["default"]
     )
     return tpl.format(credit=credit_str, paid=paid_str, rec=rec_str)
 
@@ -379,6 +402,26 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
             shop_name=shop_name,
             daily_summary=summary,
             total_receivable=summary.total_receivable,
+        )
+
+    if extraction.intent == "weekly_summary":
+        weekly = get_weekly_summary()
+        reply = _format_weekly_summary_reply(weekly, lang)
+        return VoiceProcessResponse(
+            ok=True,
+            status="success",
+            message=reply,
+            api_key_configured=True,
+            transcript=extraction.transcript,
+            detected_language=lang,
+            tts_locale=locale,
+            intent="weekly_summary",
+            total_amount=weekly.total_receivable,
+            spoken_reply=reply,
+            shop_upi_id=shop_upi_id,
+            shop_name=shop_name,
+            weekly_summary=weekly,
+            total_receivable=weekly.total_receivable,
         )
 
     if extraction.intent == "correct_last":
@@ -815,6 +858,12 @@ async def logout_shop_pin(response: Response) -> dict[str, object]:
 async def today_summary() -> DailySummaryOut:
     """Return today's aggregate credit, payments, and total receivables."""
     return get_daily_summary()
+
+
+@app.get("/api/summary/week", response_model=WeeklySummaryOut)
+async def weekly_summary() -> WeeklySummaryOut:
+    """Return rolling 7-day credit, payments, daily series, and pending receivable total."""
+    return get_weekly_summary()
 
 
 @app.get("/api/recovery", response_model=RecoveryOut)

@@ -39,6 +39,7 @@ Your job is to:
    - "record_payment": Customer paid or deposited money (jama / diya / varavu / kottidare / paid / settled).
    - "check_balance": Shopkeeper asks how much a specific customer owes (baaki kitna hai / total balance / hisaab / baki eshtu / evvalavu).
    - "daily_summary": Shopkeeper asks for today's overall shop summary across all customers (e.g. "Aaj ka total hisaab batao", "How much udhaar today?", "Ivattu ottu hisab helu").
+   - "weekly_summary": Shopkeeper asks for the 7-day / weekly shop summary across all customers (e.g. "Is hafte ka hisaab batao", "This week's summary", "7 din ka total").
    - "correct_last": Shopkeeper is fixing a misheard amount on the last entry (e.g. "nahi, 350 tha", "sorry 200 nahi 250 karo", "change last amount to 400"). Set `total_amount` to the corrected rupee value; `customer_name` may be empty.
    - "unknown": Speech is silent, too noisy/unclear to be sure of customer/amount, or unrelated to shop accounts.
 5. Extract `customer_name` cleanly (e.g. "Ramesh", "Priya", "Suresh"), omitting honorifics like "ji", "bhai", "avaru", "garu". For "daily_summary", leave `customer_name` empty.
@@ -135,6 +136,15 @@ def _match_demo_text_fixture(phrase: str) -> VoiceExtraction:
                 return VoiceExtraction.model_validate(entry)
 
     # Lightweight offline heuristic fallback so arbitrary typed demo phrases still work
+    if any(tok in lowered for tok in ("hafte", "week", "7 din", "seven days")):
+        return VoiceExtraction(
+            transcript=cleaned,
+            detected_language="en" if ("week" in lowered or "seven" in lowered) else "hinglish",
+            tts_locale="en-IN" if ("week" in lowered or "seven" in lowered) else "hi-IN",
+            intent="weekly_summary",
+            customer_name="",
+            spoken_reply="Fetching this week's shop summary.",
+        )
     if any(tok in lowered for tok in ("hisaab batao", "summary", "ottu hisab", "today")):
         return VoiceExtraction(
             transcript=cleaned,

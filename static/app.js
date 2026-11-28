@@ -150,6 +150,12 @@ const els = {
   ledgerSection: document.getElementById('ledger-section'),
   ledgerCountSummary: document.getElementById('ledger-count-summary'),
   recoverySection: document.getElementById('recovery-section'),
+  weeklySummarySection: document.getElementById('weekly-summary-section'),
+  weeklyRangeLabel: document.getElementById('weekly-range-label'),
+  weeklyCreditTotal: document.getElementById('weekly-credit-total'),
+  weeklyPaidTotal: document.getElementById('weekly-paid-total'),
+  weeklyPendingTotal: document.getElementById('weekly-pending-total'),
+  speakWeeklyBtn: document.getElementById('speak-weekly-btn'),
   recoverySummaryText: document.getElementById('recovery-summary-text'),
   remindAllBtn: document.getElementById('remind-all-btn'),
   recoveryList: document.getElementById('recovery-list'),
@@ -801,6 +807,7 @@ async function handleVoiceResponse(payload) {
   await Promise.all([
     loadLedger(state.searchQuery, payload.customer?.id ?? null),
     loadRecovery(),
+    loadWeeklySummary(),
   ]);
 }
 
@@ -841,6 +848,11 @@ function renderResultCard(payload) {
     },
     daily_summary: {
       label: '📊 Daily Summary',
+      classes: 'bg-amber-50 border-amber-300 text-amber-900',
+      amountLabel: 'Total Pending',
+    },
+    weekly_summary: {
+      label: '📅 Weekly Summary',
       classes: 'bg-amber-50 border-amber-300 text-amber-900',
       amountLabel: 'Total Pending',
     },
@@ -928,6 +940,11 @@ function renderResultCard(payload) {
     els.dailyCreditToday.textContent = formatInr(payload.daily_summary.total_credit_today);
     els.dailyPaidToday.textContent = formatInr(payload.daily_summary.total_paid_today);
     els.dailyReceivable.textContent = formatInr(payload.daily_summary.total_receivable);
+    els.resultDailySummaryContainer.hidden = false;
+  } else if (payload.weekly_summary) {
+    els.dailyCreditToday.textContent = formatInr(payload.weekly_summary.total_credit_week);
+    els.dailyPaidToday.textContent = formatInr(payload.weekly_summary.total_paid_week);
+    els.dailyReceivable.textContent = formatInr(payload.weekly_summary.total_receivable);
     els.resultDailySummaryContainer.hidden = false;
   } else {
     els.resultDailySummaryContainer.hidden = true;
@@ -1407,6 +1424,22 @@ async function loadRecovery() {
   }
 }
 
+async function loadWeeklySummary() {
+  if (!els.weeklySummarySection) return;
+  try {
+    const data = await fetchJson('/api/summary/week', {}, 8_000);
+    state.lastWeeklySummary = data;
+    if (els.weeklyRangeLabel && data.start_date && data.end_date) {
+      els.weeklyRangeLabel.textContent = `${data.start_date} to ${data.end_date}`;
+    }
+    if (els.weeklyCreditTotal) els.weeklyCreditTotal.textContent = formatInr(data.total_credit_week);
+    if (els.weeklyPaidTotal) els.weeklyPaidTotal.textContent = formatInr(data.total_paid_week);
+    if (els.weeklyPendingTotal) els.weeklyPendingTotal.textContent = formatInr(data.total_receivable);
+  } catch {
+    // Non-fatal summary panel refresh
+  }
+}
+
 function renderPhotoImportPreview() {
   if (!els.photoImportPreview || !els.photoImportTbody) return;
   const rows = state.photoImportRows || [];
@@ -1491,6 +1524,7 @@ async function undoTransaction(transactionId) {
     await Promise.all([
       loadLedger(state.searchQuery, res.customer?.id ?? null),
       loadRecovery(),
+      loadWeeklySummary(),
     ]);
   } catch (err) {
     showFeedback(err.message || 'Could not undo entry.');
@@ -1537,6 +1571,7 @@ async function saveEditedAmount(transactionId, newAmount) {
     await Promise.all([
       loadLedger(state.searchQuery, res.customer?.id ?? null),
       loadRecovery(),
+      loadWeeklySummary(),
     ]);
   } catch (err) {
     showFeedback(err.message || 'Could not update amount.');
@@ -1556,7 +1591,7 @@ async function removeCustomer(customerId, customerName) {
       els.resultUpiQrBtn.hidden = true;
     }
     announce(`Deleted ${customerName}'s khata.`);
-    await Promise.all([loadLedger(state.searchQuery), loadRecovery()]);
+    await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary()]);
     const firstSummary = els.ledgerList.querySelector('details > summary');
     if (firstSummary) {
       firstSummary.focus();
@@ -1671,6 +1706,7 @@ function applyHashRoute(announceChange = false) {
     if (els.resultSection) els.resultSection.hidden = true;
     if (els.ledgerSection) els.ledgerSection.hidden = true;
     if (els.recoverySection) els.recoverySection.hidden = true;
+    if (els.weeklySummarySection) els.weeklySummarySection.hidden = true;
     if (els.askLedgerSection) els.askLedgerSection.hidden = true;
     if (els.settingsSection) els.settingsSection.hidden = true;
     return;
@@ -1696,6 +1732,7 @@ function applyHashRoute(announceChange = false) {
     els.resultSection.hidden = !(showHome && hasResult);
   }
   if (els.ledgerSection) els.ledgerSection.hidden = !(showHome || route === 'khata');
+  if (els.weeklySummarySection) els.weeklySummarySection.hidden = !(showHome || route === 'reports');
   if (els.recoverySection) els.recoverySection.hidden = !(showHome || route === 'reports');
   if (els.askLedgerSection) els.askLedgerSection.hidden = !(showHome || route === 'reports');
   if (els.settingsSection) els.settingsSection.hidden = route !== 'settings';
@@ -1718,7 +1755,7 @@ async function initApp() {
   await refreshApiStatus();
   applyHashRoute(false);
   if (!state.pinRequired || state.pinAuthenticated) {
-    await Promise.all([loadLedger(''), loadRecovery()]);
+    await Promise.all([loadLedger(''), loadRecovery(), loadWeeklySummary()]);
     void flushOfflineVoiceQueue();
   }
 }
@@ -1932,7 +1969,7 @@ if (els.pinAuthForm) {
       state.pinAuthenticated = true;
       applyHashRoute(false);
       announce('Khata unlocked.');
-      await Promise.all([loadLedger(state.searchQuery), loadRecovery()]);
+      await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary()]);
     } catch (err) {
       if (els.pinErrorText) {
         els.pinErrorText.textContent = err.message || 'Incorrect Shop PIN.';
@@ -2152,7 +2189,7 @@ if (els.confirmPhotoImportBtn) {
       if (els.photoImportInput) els.photoImportInput.value = '';
       renderPhotoImportPreview();
       announce(`Imported ${res.imported_count} customers into khata.`);
-      await Promise.all([loadLedger(state.searchQuery), loadRecovery()]);
+      await Promise.all([loadLedger(state.searchQuery), loadRecovery(), loadWeeklySummary()]);
     } catch (err) {
       showFeedback(err.message || 'Could not commit imported rows.');
     } finally {
@@ -2254,6 +2291,17 @@ if (els.askLedgerMicBtn) {
     } catch {
       showFeedback('Microphone permission denied for voice question.');
     }
+  });
+}
+
+if (els.speakWeeklyBtn) {
+  els.speakWeeklyBtn.addEventListener('click', () => {
+    const w = state.lastWeeklySummary;
+    if (!w) return;
+    unlockSpeechSynthesis();
+    const text = `Is hafte ka hisaab: ${formatInr(w.total_credit_week)} udhaar, ${formatInr(w.total_paid_week)} jama hua, aur kul baaki ${formatInr(w.total_receivable)} hai.`;
+    speakText(text, 'hi-IN');
+    announce(text);
   });
 }
 
