@@ -427,4 +427,117 @@ def test_concurrent_voice_requests_do_not_block_event_loop(
     assert elapsed < 1.6, f"Expected concurrent requests ~1s, took {elapsed:.2f}s"
 
 
+def test_fuzzy_customer_matching_suggestions_and_confirm_new(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Near-miss payment ("Rameshwar") returns suggestion "Ramesh" without creating a customer
+    def fake_payment_rameshwar(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="record_payment",
+            customer_name="Rameshwar",
+            total_amount=100.0,
+            spoken_reply="Rameshwar ke ₹100 jama kiye.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_payment_rameshwar)
+    res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "Rameshwar ne 100 jama kiye"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is False
+    assert body["status"] == "needs_clarification"
+    assert body["suggestions"] == ["Ramesh"]
+    assert body["can_confirm_new"] is False
+    assert client.get("/api/ledger").json()["customer_count"] == 3
+
+    # 2. Exact honorific payment ("Ramesh ji") still works cleanly
+    def fake_payment_ramesh_ji(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="record_payment",
+            customer_name="Ramesh ji",
+            total_amount=80.0,
+            spoken_reply="Ramesh ke ₹80 jama ho gaye.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_payment_ramesh_ji)
+    ok_res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "Ramesh ji ne 80 jama kiye"},
+    ).json()
+    assert ok_res["ok"] is True
+    assert ok_res["customer"]["name"] == "Ramesh"
+    assert ok_res["customer"]["balance"] == 300.0
+
+    # 3. Near-miss check_balance returns suggestions and creates no customer
+    def fake_balance_rameshwar(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="en",
+            tts_locale="en-IN",
+            intent="check_balance",
+            customer_name="Rameshwar",
+            spoken_reply="Checking balance for Rameshwar.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_balance_rameshwar)
+    bal_res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "What is Rameshwar's balance?"},
+    ).json()
+    assert bal_res["status"] == "needs_clarification"
+    assert bal_res["suggestions"] == ["Ramesh"]
+    assert client.get("/api/ledger").json()["customer_count"] == 3
+
+    # 4. Near-miss add_credit asks confirmation unless confirm_new=True
+    def fake_credit_rameshwar(phrase: str, api_key_override: str | None = None) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="add_credit",
+            customer_name="Rameshwar",
+            items=[ExtractedItem(name="Atta", quantity="1 kilo", price=50.0)],
+            total_amount=50.0,
+            spoken_reply="Rameshwar ke ₹50 udhaar likh diye.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_credit_rameshwar)
+    unconfirmed = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "Rameshwar ko 1 kilo atta 50 udhaar"},
+    ).json()
+    assert unconfirmed["ok"] is False
+    assert unconfirmed["status"] == "needs_clarification"
+    assert unconfirmed["suggestions"] == ["Ramesh"]
+    assert unconfirmed["can_confirm_new"] is True
+    assert client.get("/api/ledger").json()["customer_count"] == 3
+
+    confirmed = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaSessionOverrideKey12345"},
+        json={"text": "Rameshwar ko 1 kilo atta 50 udhaar", "confirm_new": True},
+    ).json()
+    assert confirmed["ok"] is True
+    assert confirmed["customer"]["name"] == "Rameshwar"
+    assert confirmed["customer"]["balance"] == 50.0
+    assert client.get("/api/ledger").json()["customer_count"] == 4
+
+    # Frontend renders suggestion chips without innerHTML sinks
+    assert 'id="result-suggestions-container"' in client.get("/").text
+    assert "Did you mean" in client.get("/static/app.js").text
+
+
+
 

@@ -131,6 +131,7 @@ class TextVoiceRequest(BaseModel):
     """Text phrase payload for testing example phrases or typed fallback."""
 
     text: str = Field(min_length=1, max_length=500)
+    confirm_new: bool = False
 
 
 class VoiceProcessResponse(BaseModel):
@@ -155,4 +156,6 @@ class VoiceProcessResponse(BaseModel):
     shop_upi_id: str = ""
     shop_name: str = ""
     daily_summary: DailySummaryOut | None = None
+    suggestions: list[str] = Field(default_factory=list)
+    can_confirm_new: bool = False
     total_receivable: float = 0.0

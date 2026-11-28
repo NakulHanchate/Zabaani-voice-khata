@@ -89,6 +89,9 @@ const els = {
   resultEditCancelBtn: document.getElementById('result-edit-cancel-btn'),
   resultTranscript: document.getElementById('result-transcript'),
   resultNoiseTip: document.getElementById('result-noise-tip'),
+  resultSuggestionsContainer: document.getElementById('result-suggestions-container'),
+  resultSuggestionsPrompt: document.getElementById('result-suggestions-prompt'),
+  resultSuggestionsList: document.getElementById('result-suggestions-list'),
   resultDailySummaryContainer: document.getElementById('result-daily-summary-container'),
   dailyCreditToday: document.getElementById('daily-credit-today'),
   dailyPaidToday: document.getElementById('daily-paid-today'),
@@ -479,7 +482,33 @@ async function submitAudioBlob(blob, mimeType) {
   }
 }
 
-async function submitPhraseText(phrase) {
+function escapeRegExp(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildClarifiedPhrase(payload, chosenName) {
+  const transcript = (payload.transcript || '').trim();
+  const heardName = (payload.customer_name || '').trim();
+  if (transcript && heardName) {
+    const re = new RegExp(escapeRegExp(heardName), 'i');
+    if (re.test(transcript)) {
+      return transcript.replace(re, chosenName);
+    }
+  }
+  const amount = Number(payload.total_amount) || 0;
+  if (payload.intent === 'record_payment') {
+    return `${chosenName} ne ₹${amount} jama kiye`;
+  }
+  if (payload.intent === 'add_credit') {
+    const itemDesc = Array.isArray(payload.items) && payload.items.length > 0
+      ? payload.items.map((it) => `${it.quantity || ''} ${it.name} ${it.price || ''}`.trim()).join(', ')
+      : `₹${amount} udhaar`;
+    return `${chosenName} ko ${itemDesc} total ₹${amount} udhaar likho`;
+  }
+  return `${chosenName} ka baaki kitna hai?`;
+}
+
+async function submitPhraseText(phrase, options = {}) {
   if (state.isProcessing || state.isRecording) return;
   hideFeedback();
   setProcessingUI(true);
@@ -489,7 +518,10 @@ async function submitPhraseText(phrase) {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: phrase }),
+        body: JSON.stringify({
+          text: phrase,
+          confirm_new: Boolean(options.confirmNew),
+        }),
       },
       30_000,
     );
@@ -514,7 +546,8 @@ async function handleVoiceResponse(payload) {
   }
 
   if (!payload.ok) {
-    if (payload.transcript) {
+    const hasSuggestions = Array.isArray(payload.suggestions) && payload.suggestions.length > 0;
+    if (payload.transcript || hasSuggestions || payload.can_confirm_new) {
       renderResultCard(payload);
     }
     showFeedback(payload.message || 'Could not understand the command. Please try again.');
@@ -582,8 +615,47 @@ function renderResultCard(payload) {
   els.resultAmountLabel.textContent = badgeMeta.amountLabel;
   els.resultAmount.textContent = formatInr(payload.total_amount);
   els.resultTranscript.textContent = payload.transcript ? `“${payload.transcript}”` : '—';
-  els.resultNoiseTip.hidden = payload.status !== 'needs_clarification';
+  const suggestions = Array.isArray(payload.suggestions) ? payload.suggestions : [];
+  const showConfirmNew = Boolean(payload.can_confirm_new && payload.customer_name);
+  els.resultNoiseTip.hidden = payload.status !== 'needs_clarification' || suggestions.length > 0;
   els.resultReply.textContent = payload.spoken_reply || payload.message || '';
+
+  if (els.resultSuggestionsContainer && els.resultSuggestionsList) {
+    if (!payload.ok && (suggestions.length > 0 || showConfirmNew)) {
+      const chips = [];
+      for (const name of suggestions) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'suggestion-chip min-h-[44px] px-3.5 py-2 rounded-xl border-2 border-amber-500 bg-white hover:bg-amber-100 text-xs font-extrabold text-zinc-900';
+        chip.textContent = `Did you mean ${name}?`;
+        chip.addEventListener('click', () => {
+          submitPhraseText(buildClarifiedPhrase(payload, name));
+        });
+        chips.push(chip);
+      }
+      if (showConfirmNew) {
+        const newChip = document.createElement('button');
+        newChip.type = 'button';
+        newChip.className = 'confirm-new-chip min-h-[44px] px-3.5 py-2 rounded-xl border border-stone-400 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-zinc-800';
+        newChip.textContent = `Create new "${payload.customer_name}"`;
+        newChip.addEventListener('click', () => {
+          const phrase = (payload.transcript || '').trim() || buildClarifiedPhrase(payload, payload.customer_name);
+          submitPhraseText(phrase, { confirmNew: true });
+        });
+        chips.push(newChip);
+      }
+      if (els.resultSuggestionsPrompt) {
+        els.resultSuggestionsPrompt.textContent = suggestions.length > 0
+          ? `Did you mean an existing customer instead of "${payload.customer_name}"?`
+          : `Create a new customer "${payload.customer_name}"?`;
+      }
+      els.resultSuggestionsList.replaceChildren(...chips);
+      els.resultSuggestionsContainer.hidden = false;
+    } else {
+      els.resultSuggestionsList.replaceChildren();
+      els.resultSuggestionsContainer.hidden = true;
+    }
+  }
 
   if (payload.daily_summary) {
     els.dailyCreditToday.textContent = formatInr(payload.daily_summary.total_credit_today);

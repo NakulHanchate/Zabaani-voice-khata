@@ -6,6 +6,7 @@ import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Iterator
 
@@ -377,6 +378,28 @@ def find_customer_by_name(name: str, db_path: Path | None = None) -> CustomerLed
         if row is None:
             return None
         return _build_customer_out(conn, row)
+
+
+def find_similar_customers(
+    name: str,
+    threshold: float = 0.8,
+    db_path: Path | None = None,
+) -> list[CustomerLedgerOut]:
+    """Return customers whose normalized names meet the similarity threshold, best match first."""
+    norm = normalize_customer_name(name)
+    if not norm:
+        return []
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers"
+        ).fetchall()
+        scored: list[tuple[float, sqlite3.Row]] = []
+        for row in rows:
+            ratio = SequenceMatcher(None, norm, row["normalized_name"]).ratio()
+            if ratio >= threshold:
+                scored.append((ratio, row))
+        scored.sort(key=lambda item: (-item[0], item[1]["name"].lower()))
+        return [_build_customer_out(conn, row) for _, row in scored[:5]]
 
 
 def get_customer_by_id(customer_id: int, db_path: Path | None = None) -> CustomerLedgerOut | None:

@@ -25,6 +25,7 @@ from app.db import (
     delete_customer,
     delete_transaction,
     find_customer_by_name,
+    find_similar_customers,
     get_customer_by_id,
     get_daily_summary,
     get_ledger_summary,
@@ -157,7 +158,58 @@ def _format_daily_summary_reply(summary: DailySummaryOut, detected_language: str
     )
 
 
-def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
+def _clarify_unknown_customer(
+    *,
+    extraction: VoiceExtraction,
+    customer_name: str,
+    suggestions: list[str],
+    can_confirm_new: bool = False,
+    items: list[ExtractedItem] | None = None,
+    total_amount: float = 0.0,
+) -> VoiceProcessResponse:
+    """Build a clarification response with optional fuzzy-match suggestions without creating a customer."""
+    lang = extraction.detected_language
+    if suggestions:
+        top_names = ", ".join(suggestions[:3])
+        if lang == "en":
+            msg = f"No exact match for {customer_name}. Did you mean {top_names}?"
+        elif lang == "kn":
+            msg = f"{customer_name} khata sigalilla. Nivu {top_names} helidira?"
+        else:
+            msg = f"{customer_name} ka exact khata nahi mila. Kya aapka matlab {top_names} hai?"
+    elif extraction.intent == "add_credit":
+        msg = (
+            f"Confirm creating a new khata account for {customer_name}?"
+            if lang == "en"
+            else f"Kya {customer_name} ka naya khata kholna hai?"
+        )
+    elif lang == "en":
+        msg = f"No khata account found for {customer_name} yet."
+    elif lang == "kn":
+        msg = f"{customer_name} avara khata innu illa."
+    else:
+        msg = f"{customer_name} ka koi khata abhi nahi mila."
+
+    return VoiceProcessResponse(
+        ok=False,
+        status="needs_clarification",
+        message=msg,
+        api_key_configured=True,
+        transcript=extraction.transcript,
+        detected_language=lang,
+        tts_locale=extraction.tts_locale,
+        intent=extraction.intent,
+        customer_name=customer_name,
+        items=items or [],
+        total_amount=round(total_amount, 2),
+        spoken_reply=msg,
+        suggestions=suggestions,
+        can_confirm_new=can_confirm_new,
+        total_receivable=get_total_receivable(),
+    )
+
+
+def _apply_extraction(extraction: VoiceExtraction, confirm_new: bool = False) -> VoiceProcessResponse:
     """Execute the extracted khata intent against SQLite and build the API response."""
     lang = extraction.detected_language
     locale = extraction.tts_locale
@@ -210,27 +262,11 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
     if extraction.intent == "check_balance":
         customer = find_customer_by_name(customer_name)
         if customer is None:
-            msg = (
-                f"No khata account found for {customer_name} yet."
-                if lang == "en"
-                else (
-                    f"{customer_name} avara khata innu illa."
-                    if lang == "kn"
-                    else f"{customer_name} ka koi khata abhi nahi mila."
-                )
-            )
-            return VoiceProcessResponse(
-                ok=False,
-                status="needs_clarification",
-                message=msg,
-                api_key_configured=True,
-                transcript=extraction.transcript,
-                detected_language=lang,
-                tts_locale=locale,
-                intent="check_balance",
+            similar = [c.name for c in find_similar_customers(customer_name, threshold=0.8)]
+            return _clarify_unknown_customer(
+                extraction=extraction,
                 customer_name=customer_name,
-                spoken_reply=msg,
-                total_receivable=get_total_receivable(),
+                suggestions=similar,
             )
 
         reply = _format_balance_reply(customer.name, customer.balance, lang)
@@ -283,6 +319,18 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
                 spoken_reply=msg,
                 total_receivable=get_total_receivable(),
             )
+
+        if not confirm_new and find_customer_by_name(customer_name) is None:
+            similar = [c.name for c in find_similar_customers(customer_name, threshold=0.8)]
+            if similar:
+                return _clarify_unknown_customer(
+                    extraction=extraction,
+                    customer_name=customer_name,
+                    suggestions=similar,
+                    can_confirm_new=True,
+                    items=extraction.items,
+                    total_amount=total_amount,
+                )
 
         customer, tx, total_receivable = record_credit_entry(
             customer_name=customer_name,
@@ -341,6 +389,15 @@ def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
                 customer_name=customer_name,
                 spoken_reply=msg,
                 total_receivable=get_total_receivable(),
+            )
+
+        if find_customer_by_name(customer_name) is None:
+            similar = [c.name for c in find_similar_customers(customer_name, threshold=0.8)]
+            return _clarify_unknown_customer(
+                extraction=extraction,
+                customer_name=customer_name,
+                suggestions=similar,
+                total_amount=extraction.total_amount,
             )
 
         customer, tx, total_receivable = record_payment_entry(
@@ -554,6 +611,7 @@ async def _call_blocking_extractor(fn, *args, **kwargs):
 async def process_voice_audio(
     audio: UploadFile = File(...),
     mime_type: str | None = Form(default=None),
+    confirm_new: bool = Form(default=False),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> VoiceProcessResponse:
     """Process recorded audio via Gemini 2.5 Flash and update the SQLite ledger."""
@@ -617,7 +675,7 @@ async def process_voice_audio(
             total_receivable=get_total_receivable(),
         )
 
-    return _apply_extraction(extraction)
+    return _apply_extraction(extraction, confirm_new=confirm_new)
 
 
 @app.post("/api/voice/text", response_model=VoiceProcessResponse)
@@ -665,4 +723,4 @@ async def process_voice_phrase(
             total_receivable=get_total_receivable(),
         )
 
-    return _apply_extraction(extraction)
+    return _apply_extraction(extraction, confirm_new=payload.confirm_new)

@@ -4,7 +4,7 @@
 | ---: | :--- | :--- | :--- | :--- | :--- |
 | 1 | Task 1: Verify UPI QR scans; replace encoder if not | P0 | A Stabilize | done | Vendored MIT `qrcode-generator` v2.0.4 into `static/vendor/` after `jsQR` failed Version 7+ (114B+ `tn`/`tr` payloads) on custom encoder; kept `createQrSvgElement(text, label)`; `jsQR` + pure-Python `tests/test_qr.py` decoded all URLs cleanly. |
 | 2 | Task 2: Stop Gemini calls blocking the event loop | P0 | A Stabilize | done | Wrapped sync `extract_from_audio`/`extract_from_text` calls in `fastapi.concurrency.run_in_threadpool` via `_call_blocking_extractor`, keeping `api_key_override` TypeError fallback intact; added concurrent 1s timing test (`< 1.6s`). |
-| 3 | Task 3: Fuzzy customer-name matching with confirmation | P0 | A Stabilize | pending | |
+| 3 | Task 3: Fuzzy customer-name matching with confirmation | P0 | A Stabilize | done | Added `find_similar_customers(name, threshold=0.8)` (`difflib.SequenceMatcher`), prevented unintended customer creation on near-miss payments/balance/credit without `confirm_new`, added `suggestions`/`can_confirm_new` + UI chips (`Did you mean ...?`), and tests. |
 | 4 | Task 4: Confirm before deleting a customer | P0 | A Stabilize | pending | |
 | 5 | Task 5: Store money as integer paise | P0 | A Stabilize | pending | |
 | 6 | Task 8: Keep the database and secrets out of git | P0 | A Stabilize | pending | |

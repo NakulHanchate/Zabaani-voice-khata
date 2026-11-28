@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 
 from app.db import (
     delete_transaction,
+    find_customer_by_name,
+    find_similar_customers,
     init_db,
     record_credit_entry,
     record_payment_entry,
@@ -113,4 +115,18 @@ def test_upi_payment_link_defaults_and_custom_shop_env(
 
     settled_wa = build_whatsapp_bill_url(customer_name="Priya", balance=0.0, transactions=[])
     assert "upi://pay" not in unquote(settled_wa.split("text=", 1)[1])
+
+
+def test_find_similar_customers_and_honorific_exact_match(client: TestClient) -> None:
+    exact = find_customer_by_name("Ramesh ji")
+    assert exact is not None and exact.name == "Ramesh"
+
+    similar = find_similar_customers("Rameshwar", threshold=0.8)
+    assert [c.name for c in similar] == ["Ramesh"]
+
+    similar_honorific = find_similar_customers("rameshwar bhai", threshold=0.8)
+    assert [c.name for c in similar_honorific] == ["Ramesh"]
+
+    assert find_similar_customers("Vikramaditya", threshold=0.8) == []
+
 
