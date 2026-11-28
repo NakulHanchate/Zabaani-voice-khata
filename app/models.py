@@ -158,6 +158,14 @@ class StatusOut(BaseModel):
     shop_upi_id: str = "zabaani.shop@upi"
     shop_name: str = "Sharma Kirana Store"
     demo_mode: bool = False
+    pin_required: bool = False
+    pin_authenticated: bool = True
+
+
+class PinAuthRequest(BaseModel):
+    """Shopkeeper PIN unlock payload."""
+
+    pin: str = Field(min_length=1, max_length=64)
 
 
 class TextVoiceRequest(BaseModel):

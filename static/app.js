@@ -21,6 +21,8 @@ const SESSION_KEY_STORAGE = 'zabaani_gemini_api_key';
 const state = {
   apiKeyConfigured: false,
   demoMode: false,
+  pinRequired: false,
+  pinAuthenticated: true,
   serverHasEnvKey: false,
   shopUpiId: 'zabaani.shop@upi',
   shopName: 'Sharma Kirana Store',
@@ -88,6 +90,12 @@ const els = {
   settingsKeyBtn: document.getElementById('settings-key-btn'),
   settingsTtsBtn: document.getElementById('settings-tts-btn'),
   settingsShopInfo: document.getElementById('settings-shop-info'),
+  lockKhataBtn: document.getElementById('lock-khata-btn'),
+  pinLockSection: document.getElementById('pin-lock-section'),
+  pinAuthForm: document.getElementById('pin-auth-form'),
+  shopPinInput: document.getElementById('shop-pin-input'),
+  pinErrorText: document.getElementById('pin-error-text'),
+  primaryNav: document.getElementById('primary-nav'),
   navLinks: Array.from(document.querySelectorAll('#primary-nav .nav-link')),
   recordingTelemetry: document.getElementById('recording-telemetry'),
   recordingTimer: document.getElementById('recording-timer'),
@@ -510,6 +518,10 @@ async function fetchJson(url, options = {}, timeoutMs = 10_000) {
   const response = await fetch(url, { ...options, headers, signal });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401 && state.pinRequired && url !== '/api/auth') {
+      state.pinAuthenticated = false;
+      applyHashRoute(false);
+    }
     throw new Error(data.detail || data.message || `Request failed (${response.status})`);
   }
   return data;
@@ -1280,6 +1292,11 @@ async function refreshApiStatus() {
     const status = await fetchJson('/api/status', {}, 6_000);
     if (status.shop_upi_id) state.shopUpiId = status.shop_upi_id;
     if (status.shop_name) state.shopName = status.shop_name;
+    state.pinRequired = Boolean(status.pin_required);
+    state.pinAuthenticated = status.pin_authenticated !== false;
+    if (els.lockKhataBtn) {
+      els.lockKhataBtn.hidden = !state.pinRequired;
+    }
     if (els.settingsShopInfo) {
       els.settingsShopInfo.textContent = `${state.shopName} · ${state.shopUpiId}`;
     }
@@ -1299,6 +1316,25 @@ function resolveRouteFromHash() {
 }
 
 function applyHashRoute(announceChange = false) {
+  const locked = state.pinRequired && !state.pinAuthenticated;
+  if (els.pinLockSection) {
+    els.pinLockSection.hidden = !locked;
+  }
+  if (els.primaryNav) {
+    els.primaryNav.hidden = locked;
+  }
+
+  if (locked) {
+    if (els.demoModeBanner) els.demoModeBanner.hidden = true;
+    if (els.keyWarningBanner) els.keyWarningBanner.hidden = true;
+    if (els.voiceSection) els.voiceSection.hidden = true;
+    if (els.resultSection) els.resultSection.hidden = true;
+    if (els.ledgerSection) els.ledgerSection.hidden = true;
+    if (els.recoverySection) els.recoverySection.hidden = true;
+    if (els.settingsSection) els.settingsSection.hidden = true;
+    return;
+  }
+
   const route = resolveRouteFromHash();
   state.currentRoute = route;
 
@@ -1311,6 +1347,8 @@ function applyHashRoute(announceChange = false) {
   }
 
   const showHome = route === 'home';
+  if (els.demoModeBanner) els.demoModeBanner.hidden = !state.demoMode;
+  if (els.keyWarningBanner) els.keyWarningBanner.hidden = state.apiKeyConfigured || state.demoMode;
   if (els.voiceSection) els.voiceSection.hidden = !showHome;
   if (els.resultSection) {
     const hasResult = Boolean(state.lastResultPayload);
@@ -1333,9 +1371,11 @@ function applyHashRoute(announceChange = false) {
 }
 
 async function initApp() {
-  applyHashRoute(false);
   await refreshApiStatus();
-  await Promise.all([loadLedger(''), loadRecovery()]);
+  applyHashRoute(false);
+  if (!state.pinRequired || state.pinAuthenticated) {
+    await Promise.all([loadLedger(''), loadRecovery()]);
+  }
 }
 
 function clearKeyInputError() {
@@ -1520,6 +1560,56 @@ if (els.settingsKeyBtn) {
 }
 if (els.settingsTtsBtn) {
   els.settingsTtsBtn.addEventListener('click', toggleTtsMute);
+}
+if (els.pinAuthForm) {
+  els.pinAuthForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const pin = (els.shopPinInput?.value || '').trim();
+    if (!pin) {
+      if (els.pinErrorText) {
+        els.pinErrorText.textContent = 'Please enter your Shop PIN.';
+        els.pinErrorText.hidden = false;
+      }
+      els.shopPinInput?.focus();
+      return;
+    }
+    try {
+      if (els.pinErrorText) {
+        els.pinErrorText.hidden = true;
+        els.pinErrorText.textContent = '';
+      }
+      await fetchJson('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+      }, 8_000);
+      if (els.shopPinInput) els.shopPinInput.value = '';
+      state.pinAuthenticated = true;
+      applyHashRoute(false);
+      announce('Khata unlocked.');
+      await Promise.all([loadLedger(state.searchQuery), loadRecovery()]);
+    } catch (err) {
+      if (els.pinErrorText) {
+        els.pinErrorText.textContent = err.message || 'Incorrect Shop PIN.';
+        els.pinErrorText.hidden = false;
+      }
+      els.shopPinInput?.focus();
+      els.shopPinInput?.select();
+    }
+  });
+}
+if (els.lockKhataBtn) {
+  els.lockKhataBtn.addEventListener('click', async () => {
+    try {
+      await fetchJson('/api/auth/logout', { method: 'POST' }, 6_000);
+    } catch {
+      // Fall through to locking UI state locally
+    }
+    state.pinAuthenticated = false;
+    applyHashRoute(false);
+    announce('Khata locked.');
+    els.shopPinInput?.focus();
+  });
 }
 if (els.mobileCenterMicBtn) {
   els.mobileCenterMicBtn.addEventListener('click', () => {

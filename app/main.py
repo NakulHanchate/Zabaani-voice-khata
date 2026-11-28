@@ -2,24 +2,31 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import inspect
 import logging
+import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from google.genai import errors as genai_errors
 
 from app.config import (
     MAX_AUDIO_BYTES,
     get_gemini_model,
+    get_session_secret,
     get_shop_name,
+    get_shop_pin,
     get_shop_upi_id,
     is_api_key_configured,
     is_demo_mode,
+    is_pin_enabled,
 )
 from app.db import (
     clean_display_name,
@@ -44,6 +51,7 @@ from app.models import (
     CustomerLedgerOut,
     DailySummaryOut,
     LedgerSummaryOut,
+    PinAuthRequest,
     RecoveryOut,
     StatusOut,
     TextVoiceRequest,
@@ -57,6 +65,63 @@ logger = logging.getLogger("zabaani")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
+
+_PIN_COOKIE_NAME = "zabaani_session"
+_PIN_COOKIE_TTL_SECONDS = 12 * 60 * 60
+_RUNTIME_COOKIE_KEY = secrets.token_bytes(32)
+_AUTH_MAX_ATTEMPTS = 5
+_AUTH_WINDOW_SECONDS = 60.0
+_auth_failures: dict[str, list[float]] = {}
+_PIN_PUBLIC_API_PATHS = {"/api/status", "/api/auth", "/api/auth/logout"}
+
+
+def _signing_key() -> bytes:
+    """Derive signing key bound to runtime secret + SHOP_PIN so PIN changes invalidate old cookies."""
+    pin = get_shop_pin().encode("utf-8")
+    configured = get_session_secret().encode("utf-8")
+    base = configured if configured else _RUNTIME_COOKIE_KEY
+    return hmac.new(base, pin, hashlib.sha256).digest()
+
+
+def _create_session_token() -> str:
+    exp = int(time.time()) + _PIN_COOKIE_TTL_SECONDS
+    nonce = secrets.token_hex(12)
+    payload = f"{exp}.{nonce}"
+    sig = hmac.new(_signing_key(), payload.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def _verify_session_token(token: str | None) -> bool:
+    if not token or token.count(".") != 2:
+        return False
+    exp_s, nonce, sig = token.split(".", 2)
+    if not exp_s.isdigit() or not nonce or not sig:
+        return False
+    if int(exp_s) < int(time.time()):
+        return False
+    expected_sig = hmac.new(
+        _signing_key(), f"{exp_s}.{nonce}".encode("ascii"), hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(sig, expected_sig)
+
+
+def _is_request_authenticated(request: Request) -> bool:
+    if not is_pin_enabled():
+        return True
+    return _verify_session_token(request.cookies.get(_PIN_COOKIE_NAME))
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _prune_auth_failures(ip: str, now: float) -> list[float]:
+    recent = [ts for ts in _auth_failures.get(ip, []) if now - ts < _AUTH_WINDOW_SECONDS]
+    if recent:
+        _auth_failures[ip] = recent
+    else:
+        _auth_failures.pop(ip, None)
+    return recent
 
 
 @asynccontextmanager
@@ -76,8 +141,20 @@ app = FastAPI(
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next) -> Response:
-    """Attach baseline browser security headers to every response."""
-    response = await call_next(request)
+    """Enforce optional SHOP_PIN session auth on /api/* and attach baseline security headers."""
+    path = request.url.path
+    if (
+        is_pin_enabled()
+        and path.startswith("/api/")
+        and path not in _PIN_PUBLIC_API_PATHS
+        and not _is_request_authenticated(request)
+    ):
+        response: Response = JSONResponse(
+            status_code=401,
+            content={"detail": "Shop PIN required"},
+        )
+    else:
+        response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("X-Frame-Options", "DENY")
@@ -507,10 +584,12 @@ async def health_check(
 
 @app.get("/api/status", response_model=StatusOut)
 async def get_status(
+    request: Request,
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> StatusOut:
-    """Return Gemini API key readiness status and shop UPI details for the UI."""
+    """Return Gemini API key readiness status, PIN lock state, and shop UPI details."""
     configured = is_api_key_configured(x_gemini_api_key)
+    pin_req = is_pin_enabled()
     return StatusOut(
         status="ready" if configured else "key not set",
         api_key_configured=configured,
@@ -518,7 +597,59 @@ async def get_status(
         shop_upi_id=get_shop_upi_id(),
         shop_name=get_shop_name(),
         demo_mode=is_demo_mode(),
+        pin_required=pin_req,
+        pin_authenticated=(not pin_req) or _is_request_authenticated(request),
     )
+
+
+@app.post("/api/auth")
+async def authenticate_shop_pin(
+    payload: PinAuthRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, object]:
+    """Verify SHOP_PIN (with per-IP rate limiting) and issue a signed HTTP-only session cookie."""
+    if not is_pin_enabled():
+        return {"ok": True, "pin_required": False, "authenticated": True}
+
+    ip = _client_ip(request)
+    now = time.monotonic()
+    recent = _prune_auth_failures(ip, now)
+    if len(recent) >= _AUTH_MAX_ATTEMPTS:
+        retry_after = max(1, int(_AUTH_WINDOW_SECONDS - (now - recent[0])))
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many incorrect PIN attempts. Try again in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    expected_pin = get_shop_pin()
+    submitted_pin = payload.pin.strip()
+    if not hmac.compare_digest(submitted_pin, expected_pin):
+        if len(_auth_failures) > 1000:
+            _auth_failures.clear()
+        recent.append(now)
+        _auth_failures[ip] = recent
+        raise HTTPException(status_code=401, detail="Incorrect Shop PIN.")
+
+    _auth_failures.pop(ip, None)
+    response.set_cookie(
+        key=_PIN_COOKIE_NAME,
+        value=_create_session_token(),
+        max_age=_PIN_COOKIE_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=(request.url.scheme == "https"),
+        path="/",
+    )
+    return {"ok": True, "pin_required": True, "authenticated": True}
+
+
+@app.post("/api/auth/logout")
+async def logout_shop_pin(response: Response) -> dict[str, object]:
+    """Clear the signed Shop PIN cookie so the shopkeeper can lock the khata manually."""
+    response.delete_cookie(key=_PIN_COOKIE_NAME, path="/", samesite="lax")
+    return {"ok": True, "pin_required": is_pin_enabled(), "authenticated": not is_pin_enabled()}
 
 
 @app.get("/api/summary/today", response_model=DailySummaryOut)

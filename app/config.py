@@ -114,3 +114,18 @@ def is_demo_mode() -> bool:
     """Return True when offline demo fixtures mode (DEMO_MODE=1) is enabled."""
     val = _get_optional_setting("DEMO_MODE", "0").strip().lower()
     return val in {"1", "true", "yes", "on"}
+
+
+def get_shop_pin() -> str:
+    """Return optional SHOP_PIN for locking ledger APIs behind cookie auth."""
+    return _get_optional_setting("SHOP_PIN", "")
+
+
+def is_pin_enabled() -> bool:
+    """Return True when a non-empty SHOP_PIN is configured."""
+    return bool(get_shop_pin())
+
+
+def get_session_secret() -> str:
+    """Return optional SESSION_SECRET used to sign PIN auth cookies."""
+    return _get_optional_setting("SESSION_SECRET", "")

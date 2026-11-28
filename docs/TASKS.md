@@ -12,7 +12,7 @@
 | 8 | Task 21: Mobile layout: bottom nav and central mic | P0 | C UI | done | Added sticky responsive bottom nav (`#home`, `#khata`, `#reports`, `#settings`), raised centered mobile mic button (`#mobile-center-mic-btn`) synced with recording state, Settings view panel, `aria-current="page"` non-color indicator, preserved skip link / live regions / focus / forced-colors, and tests. |
 | 9 | Task 31: Demo mode with offline fixtures | P0 | D Demo | done | Implemented `DEMO_MODE=1` offline fixture matching in `app/gemini_service.py` + `static/demo/fixtures.json` + `static/demo/clips/README.md` (zero Gemini API calls), non-dismissible `#demo-mode-banner` (`Demo mode`), `/api/status` disclosure, and end-to-end offline tests. |
 | 10 | Task 6: Compile Tailwind; remove the CDN script | P1 | A Stabilize | done | Added `package.json` (`tailwindcss` v4 + `@tailwindcss/cli`), `static/input.css`, compiled offline `static/tailwind.css` (26 KB), removed `cdn.tailwindcss.com` from `static/index.html`, documented precompiled CSS in `Dockerfile`, and added offline CSS tests. |
-| 11 | Task 7: Optional PIN lock | P1 | A Stabilize | pending | |
+| 11 | Task 7: Optional PIN lock | P1 | A Stabilize | done | Added optional `SHOP_PIN` enforcement on `/api/*` (exempting `/health`, `/api/status`, `/api/auth`), HMAC-SHA256 signed HTTP-only cookie (`POST /api/auth`, `/api/auth/logout`), 5-attempt/60s IP rate limit (`429`), PIN unlock UI screen + Lock button, and auth/rate-limit tests. |
 | 12 | Task 9: Photo-to-khata import | P1 | B Features | pending | Depends on 1,2,3,5 |
 | 13 | Task 10: Ask your ledger (natural-language queries) | P1 | B Features | pending | Depends on 2,5 |
 | 14 | Task 12: Item price memory | P1 | B Features | pending | Depends on 5 |

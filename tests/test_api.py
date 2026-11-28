@@ -659,6 +659,66 @@ def test_demo_mode_offline_fixtures_never_calls_gemini(
     assert "Demo mode" in client.get("/static/app.js").text
 
 
+def test_shop_pin_optional_auth_cookie_and_rate_limit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Unset SHOP_PIN keeps existing behavior unchanged
+    st_open = client.get("/api/status").json()
+    assert st_open["pin_required"] is False
+    assert st_open["pin_authenticated"] is True
+
+    monkeypatch.setenv("SHOP_PIN", "2468")
+    main_module._auth_failures.clear()
+
+    # /health and /api/status remain reachable cleanly
+    assert client.get("/health").status_code == 200
+    st_locked = client.get("/api/status").json()
+    assert st_locked["pin_required"] is True
+    assert st_locked["pin_authenticated"] is False
+
+    # Protected /api/* endpoints fail closed with 401 when unauthenticated
+    for method, path, kwargs in (
+        ("get", "/api/ledger", {}),
+        ("get", "/api/recovery", {}),
+        ("get", "/api/summary/today", {}),
+        ("post", "/api/voice/text", {"json": {"text": "Ramesh balance"}}),
+        ("delete", "/api/customers/1", {}),
+    ):
+        res = getattr(client, method)(path, **kwargs)
+        assert res.status_code == 401
+        assert "X-Content-Type-Options" in res.headers
+
+    # Tampered cookie must also return 401
+    client.cookies.set("zabaani_session", "9999999999.nonce.deadbeef")
+    assert client.get("/api/ledger").status_code == 401
+    client.cookies.clear()
+
+    # Rate limit triggers 429 after 5 failed attempts
+    for _ in range(5):
+        bad = client.post("/api/auth", json={"pin": "0000"})
+        assert bad.status_code == 401
+    limited = client.post("/api/auth", json={"pin": "2468"})
+    assert limited.status_code == 429
+    assert "Retry-After" in limited.headers
+
+    # Fresh window unlocks cleanly and sets signed HttpOnly cookie
+    main_module._auth_failures.clear()
+    ok_auth = client.post("/api/auth", json={"pin": "2468"})
+    assert ok_auth.status_code == 200
+    assert ok_auth.json()["authenticated"] is True
+    assert "zabaani_session=" in ok_auth.headers.get("set-cookie", "")
+    assert "httponly" in ok_auth.headers.get("set-cookie", "").lower()
+
+    assert client.get("/api/status").json()["pin_authenticated"] is True
+    assert client.get("/api/ledger").status_code == 200
+
+    # Logout re-locks API access
+    client.post("/api/auth/logout")
+    assert client.get("/api/ledger").status_code == 401
+    assert 'id="pin-lock-section"' in client.get("/").text
+
+
+
 def test_compiled_tailwind_replaces_cdn_offline(client: TestClient) -> None:
     html = client.get("/").text
     assert "cdn.tailwindcss.com" not in html
