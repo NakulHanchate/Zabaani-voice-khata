@@ -12,5 +12,4 @@ __pycache__
 data
 node_modules
 .DS_Store
-docs
 tests

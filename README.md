@@ -133,9 +133,6 @@ Zabaani/
 │   ├── conftest.py        # Isolated temp SQLite fixture
 │   ├── test_api.py        # Health, 200 load without .env, keyless voice checks, mocked E2E
 │   └── test_ledger.py     # Seeding idempotency, balance math, search, undo/delete, WhatsApp links
-├── docs/
-│   ├── Zabaani_Pitch_Deck.pdf  # 8-slide widescreen hackathon pitch deck
-│   └── DEMO_SCRIPT.md          # Timestamped 3-minute YouTube demo guide
 ├── Dockerfile
 ├── .dockerignore
 ├── docker-compose.yml
