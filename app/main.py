@@ -1,0 +1,482 @@
+"""FastAPI application entrypoint for Zabaani Digital Khata."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.config import MAX_AUDIO_BYTES, get_gemini_model, is_api_key_configured
+from app.db import (
+    clean_display_name,
+    delete_customer,
+    delete_transaction,
+    find_customer_by_name,
+    get_customer_by_id,
+    get_ledger_summary,
+    get_total_receivable,
+    init_db,
+    record_credit_entry,
+    record_payment_entry,
+)
+from app.gemini_service import extract_from_audio, extract_from_text
+from app.models import (
+    CustomerLedgerOut,
+    LedgerSummaryOut,
+    StatusOut,
+    TextVoiceRequest,
+    VoiceExtraction,
+    VoiceProcessResponse,
+)
+from app.whatsapp import build_whatsapp_bill_url, format_inr
+
+logger = logging.getLogger("zabaani")
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = BASE_DIR / "static"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Initialize SQLite schema and sample data cleanly even without an API key."""
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="Zabaani — Voice-First Digital Khata",
+    description="Voice-first digital udhaar ledger and WhatsApp bill generator for Indian small merchants.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next) -> Response:
+    """Attach baseline browser security headers to every response."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    return response
+
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _format_balance_reply(customer_name: str, balance: float, detected_language: str) -> str:
+    """Build a natural spoken confirmation containing the exact SQLite balance."""
+    bal_str = format_inr(abs(balance))
+    if detected_language == "en":
+        if balance > 0:
+            return f"{customer_name}'s total pending balance is {bal_str}."
+        if balance == 0:
+            return f"{customer_name}'s account is clear with ₹0 balance."
+        return f"{customer_name} has an advance credit of {bal_str}."
+
+    if detected_language == "kn":
+        if balance > 0:
+            return f"{customer_name} avara ottu baki {bal_str} ide."
+        if balance == 0:
+            return f"{customer_name} avara hisab clear aagide, baki ₹0 ide."
+        return f"{customer_name} avara advance jama {bal_str} ide."
+
+    # Hindi / Hinglish default
+    if balance > 0:
+        return f"{customer_name} ka kul baaki {bal_str} hai."
+    if balance == 0:
+        return f"{customer_name} ka hisaab clear hai, baaki ₹0 hai."
+    return f"{customer_name} ka {bal_str} advance jama hai."
+
+
+def _append_balance_note(base_reply: str, balance: float, detected_language: str) -> str:
+    """Append the exact updated SQLite balance to credit/payment confirmations."""
+    clean_base = base_reply.strip()
+    bal_str = format_inr(abs(balance))
+    if detected_language == "en":
+        suffix = f"Updated balance: {bal_str}." if balance >= 0 else f"Advance balance: {bal_str}."
+    elif detected_language == "kn":
+        suffix = f"Hosa baki: {bal_str}." if balance >= 0 else f"Advance jama: {bal_str}."
+    else:
+        suffix = f"Naya baaki: {bal_str}." if balance >= 0 else f"Advance jama: {bal_str}."
+
+    if not clean_base:
+        return suffix
+    return f"{clean_base} {suffix}"
+
+
+def _key_not_set_response() -> VoiceProcessResponse:
+    """Return a clean, non-crashing response when GEMINI_API_KEY is unset/placeholder."""
+    return VoiceProcessResponse(
+        ok=False,
+        status="key_not_set",
+        message="key not set",
+        api_key_configured=False,
+        spoken_reply="Gemini API key not set. Add GEMINI_API_KEY in your .env file to process voice commands.",
+        total_receivable=get_total_receivable(),
+    )
+
+
+def _apply_extraction(extraction: VoiceExtraction) -> VoiceProcessResponse:
+    """Execute the extracted khata intent against SQLite and build the API response."""
+    lang = extraction.detected_language
+    locale = extraction.tts_locale
+    customer_name = clean_display_name(extraction.customer_name)
+
+    if extraction.intent == "unknown" or not customer_name:
+        fallback = extraction.spoken_reply.strip() or (
+            "Maaf kijiye, grahak ka naam aur rakam saaf nahi sunai di. Kripya phir se bolein."
+            if lang != "en"
+            else "Sorry, I could not catch the customer name and amount. Please try again."
+        )
+        return VoiceProcessResponse(
+            ok=False,
+            status="needs_clarification",
+            message=fallback,
+            api_key_configured=True,
+            transcript=extraction.transcript,
+            detected_language=lang,
+            tts_locale=locale,
+            intent=extraction.intent,
+            customer_name=customer_name,
+            items=extraction.items,
+            total_amount=round(extraction.total_amount, 2),
+            spoken_reply=fallback,
+            total_receivable=get_total_receivable(),
+        )
+
+    if extraction.intent == "check_balance":
+        customer = find_customer_by_name(customer_name)
+        if customer is None:
+            msg = (
+                f"No khata account found for {customer_name} yet."
+                if lang == "en"
+                else (
+                    f"{customer_name} avara khata innu illa."
+                    if lang == "kn"
+                    else f"{customer_name} ka koi khata abhi nahi mila."
+                )
+            )
+            return VoiceProcessResponse(
+                ok=False,
+                status="needs_clarification",
+                message=msg,
+                api_key_configured=True,
+                transcript=extraction.transcript,
+                detected_language=lang,
+                tts_locale=locale,
+                intent="check_balance",
+                customer_name=customer_name,
+                spoken_reply=msg,
+                total_receivable=get_total_receivable(),
+            )
+
+        reply = _format_balance_reply(customer.name, customer.balance, lang)
+        whatsapp_url = build_whatsapp_bill_url(
+            customer_name=customer.name,
+            balance=customer.balance,
+            transactions=customer.transactions,
+        )
+        return VoiceProcessResponse(
+            ok=True,
+            status="success",
+            message=reply,
+            api_key_configured=True,
+            transcript=extraction.transcript,
+            detected_language=lang,
+            tts_locale=locale,
+            intent="check_balance",
+            customer_name=customer.name,
+            total_amount=customer.balance,
+            spoken_reply=reply,
+            customer=customer,
+            whatsapp_url=whatsapp_url,
+            total_receivable=get_total_receivable(),
+        )
+
+    if extraction.intent == "add_credit":
+        items_sum = round(sum(max(i.price, 0.0) for i in extraction.items), 2)
+        total_amount = round(extraction.total_amount, 2) if extraction.total_amount > 0 else items_sum
+        if total_amount <= 0:
+            msg = (
+                f"Please mention the rupee amount for {customer_name}'s credit entry."
+                if lang == "en"
+                else f"{customer_name} ke udhaar ki rakam batayein."
+            )
+            return VoiceProcessResponse(
+                ok=False,
+                status="needs_clarification",
+                message=msg,
+                api_key_configured=True,
+                transcript=extraction.transcript,
+                detected_language=lang,
+                tts_locale=locale,
+                intent="add_credit",
+                customer_name=customer_name,
+                items=extraction.items,
+                spoken_reply=msg,
+                total_receivable=get_total_receivable(),
+            )
+
+        customer, tx, total_receivable = record_credit_entry(
+            customer_name=customer_name,
+            items=extraction.items,
+            total_amount=total_amount,
+            transcript=extraction.transcript,
+            language=lang,
+            spoken_reply=extraction.spoken_reply,
+        )
+        reply = _append_balance_note(extraction.spoken_reply, customer.balance, lang)
+        whatsapp_url = build_whatsapp_bill_url(
+            customer_name=customer.name,
+            balance=customer.balance,
+            transactions=customer.transactions,
+            latest_tx=tx,
+        )
+        return VoiceProcessResponse(
+            ok=True,
+            status="success",
+            message=reply,
+            api_key_configured=True,
+            transcript=extraction.transcript,
+            detected_language=lang,
+            tts_locale=locale,
+            intent="add_credit",
+            customer_name=customer.name,
+            items=extraction.items if extraction.items else [],
+            total_amount=tx.total_amount,
+            spoken_reply=reply,
+            customer=customer,
+            transaction=tx,
+            whatsapp_url=whatsapp_url,
+            total_receivable=total_receivable,
+        )
+
+    if extraction.intent == "record_payment":
+        if extraction.total_amount <= 0:
+            msg = (
+                f"Please mention the rupee amount received from {customer_name}."
+                if lang == "en"
+                else f"{customer_name} ne kitne rupaye jama kiye, kripya batayein."
+            )
+            return VoiceProcessResponse(
+                ok=False,
+                status="needs_clarification",
+                message=msg,
+                api_key_configured=True,
+                transcript=extraction.transcript,
+                detected_language=lang,
+                tts_locale=locale,
+                intent="record_payment",
+                customer_name=customer_name,
+                spoken_reply=msg,
+                total_receivable=get_total_receivable(),
+            )
+
+        customer, tx, total_receivable = record_payment_entry(
+            customer_name=customer_name,
+            amount=extraction.total_amount,
+            transcript=extraction.transcript,
+            language=lang,
+            spoken_reply=extraction.spoken_reply,
+        )
+        reply = _append_balance_note(extraction.spoken_reply, customer.balance, lang)
+        whatsapp_url = build_whatsapp_bill_url(
+            customer_name=customer.name,
+            balance=customer.balance,
+            transactions=customer.transactions,
+            latest_tx=tx,
+        )
+        return VoiceProcessResponse(
+            ok=True,
+            status="success",
+            message=reply,
+            api_key_configured=True,
+            transcript=extraction.transcript,
+            detected_language=lang,
+            tts_locale=locale,
+            intent="record_payment",
+            customer_name=customer.name,
+            total_amount=tx.total_amount,
+            spoken_reply=reply,
+            customer=customer,
+            transaction=tx,
+            whatsapp_url=whatsapp_url,
+            total_receivable=total_receivable,
+        )
+
+    return VoiceProcessResponse(
+        ok=False,
+        status="needs_clarification",
+        message="Could not determine action. Please try speaking again.",
+        api_key_configured=True,
+        transcript=extraction.transcript,
+        total_receivable=get_total_receivable(),
+    )
+
+
+@app.get("/", include_in_schema=False)
+async def serve_index() -> FileResponse:
+    """Serve the single-page mobile-first Zabaani frontend."""
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Frontend bundle not found")
+    return FileResponse(index_path)
+
+
+@app.get("/health")
+async def health_check() -> dict[str, object]:
+    """Liveness and configuration health endpoint."""
+    configured = is_api_key_configured()
+    return {
+        "status": "ok",
+        "api_key_configured": configured,
+        "key_status": "ready" if configured else "key not set",
+    }
+
+
+@app.get("/api/status", response_model=StatusOut)
+async def get_status() -> StatusOut:
+    """Return Gemini API key readiness status for the UI top bar."""
+    configured = is_api_key_configured()
+    return StatusOut(
+        status="ready" if configured else "key not set",
+        api_key_configured=configured,
+        model=get_gemini_model(),
+    )
+
+
+@app.get("/api/ledger", response_model=LedgerSummaryOut)
+async def list_ledger(q: str = "") -> LedgerSummaryOut:
+    """List all customers and total receivables, optionally filtered by query."""
+    return get_ledger_summary(search=q)
+
+
+@app.get("/api/customers/{customer_id}", response_model=CustomerLedgerOut)
+async def get_customer(customer_id: int) -> CustomerLedgerOut:
+    """Return one customer's full ledger history and WhatsApp link."""
+    customer = get_customer_by_id(customer_id)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return customer
+
+
+@app.delete("/api/transactions/{transaction_id}")
+async def remove_transaction(transaction_id: int) -> dict[str, object]:
+    """Undo/delete a transaction and recalculate balances."""
+    try:
+        customer, total_receivable = delete_transaction(transaction_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "deleted_transaction_id": transaction_id,
+        "customer": customer,
+        "total_receivable": total_receivable,
+    }
+
+
+@app.delete("/api/customers/{customer_id}")
+async def remove_customer(customer_id: int) -> dict[str, object]:
+    """Delete a customer and their entire transaction history."""
+    try:
+        total_receivable = delete_customer(customer_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "deleted_customer_id": customer_id,
+        "total_receivable": total_receivable,
+    }
+
+
+@app.post("/api/voice", response_model=VoiceProcessResponse)
+async def process_voice_audio(
+    audio: UploadFile = File(...),
+    mime_type: str | None = Form(default=None),
+) -> VoiceProcessResponse:
+    """Process recorded audio via Gemini 2.5 Flash and update the SQLite ledger."""
+    if not is_api_key_configured():
+        return _key_not_set_response()
+
+    audio_bytes = await audio.read(MAX_AUDIO_BYTES + 1)
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        return VoiceProcessResponse(
+            ok=False,
+            status="error",
+            message="Audio recording is too large (max 10 MB). Please keep voice notes short.",
+            api_key_configured=True,
+            total_receivable=get_total_receivable(),
+        )
+    if not audio_bytes:
+        return VoiceProcessResponse(
+            ok=False,
+            status="needs_clarification",
+            message="No audio recorded. Please tap the mic and speak clearly.",
+            api_key_configured=True,
+            spoken_reply="Awaaz record nahi hui, kripya dubara bolein.",
+            total_receivable=get_total_receivable(),
+        )
+
+    effective_mime = mime_type or audio.content_type or "audio/webm"
+    try:
+        extraction = extract_from_audio(audio_bytes, mime_type=effective_mime)
+    except RuntimeError as exc:
+        if "key not set" in str(exc).lower():
+            return _key_not_set_response()
+        logger.exception("Voice runtime failure")
+        return VoiceProcessResponse(
+            ok=False,
+            status="error",
+            message="Could not process audio with Gemini right now.",
+            api_key_configured=True,
+            total_receivable=get_total_receivable(),
+        )
+    except Exception:
+        logger.exception("Gemini audio extraction failed")
+        return VoiceProcessResponse(
+            ok=False,
+            status="error",
+            message="Could not process audio with Gemini. Check your API key and connection.",
+            api_key_configured=True,
+            total_receivable=get_total_receivable(),
+        )
+
+    return _apply_extraction(extraction)
+
+
+@app.post("/api/voice/text", response_model=VoiceProcessResponse)
+async def process_voice_phrase(payload: TextVoiceRequest) -> VoiceProcessResponse:
+    """Process a clickable example phrase or fallback text via Gemini 2.5 Flash."""
+    if not is_api_key_configured():
+        return _key_not_set_response()
+
+    try:
+        extraction = extract_from_text(payload.text)
+    except RuntimeError as exc:
+        if "key not set" in str(exc).lower():
+            return _key_not_set_response()
+        logger.exception("Phrase runtime failure")
+        return VoiceProcessResponse(
+            ok=False,
+            status="error",
+            message="Could not process phrase with Gemini right now.",
+            api_key_configured=True,
+            total_receivable=get_total_receivable(),
+        )
+    except Exception:
+        logger.exception("Gemini phrase extraction failed")
+        return VoiceProcessResponse(
+            ok=False,
+            status="error",
+            message="Could not process phrase with Gemini. Check your API key and connection.",
+            api_key_configured=True,
+            total_receivable=get_total_receivable(),
+        )
+
+    return _apply_extraction(extraction)

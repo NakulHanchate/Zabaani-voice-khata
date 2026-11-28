@@ -1,0 +1,93 @@
+"""Ledger seeding, CRUD, balance recalculation, search, and WhatsApp URL tests."""
+
+from __future__ import annotations
+
+from urllib.parse import unquote
+
+from fastapi.testclient import TestClient
+
+from app.db import (
+    delete_transaction,
+    init_db,
+    record_credit_entry,
+    record_payment_entry,
+)
+from app.models import ExtractedItem
+
+
+def test_first_boot_seeding_and_idempotency(client: TestClient) -> None:
+    ledger = client.get("/api/ledger").json()
+    assert ledger["customer_count"] == 3
+    by_name = {c["name"]: c for c in ledger["customers"]}
+    assert set(by_name.keys()) == {"Ramesh", "Priya", "Suresh"}
+    assert by_name["Ramesh"]["balance"] == 380.0
+    assert by_name["Priya"]["balance"] == 425.0
+    assert by_name["Suresh"]["balance"] == 180.0
+    assert ledger["total_receivable"] == 985.0
+
+    # Re-running init_db must not duplicate seeded rows
+    init_db()
+    ledger_after = client.get("/api/ledger").json()
+    assert ledger_after["customer_count"] == 3
+    assert ledger_after["total_receivable"] == 985.0
+
+
+def test_ledger_crud_balance_and_undo_recalculation(client: TestClient) -> None:
+    customer, credit_tx, total_after_credit = record_credit_entry(
+        customer_name="Kiran",
+        items=[
+            ExtractedItem(name="Chai Patti", quantity="500g", price=180.0),
+            ExtractedItem(name="Biscuit", quantity="2 packs", price=40.0),
+        ],
+        total_amount=0.0,  # Should auto-sum from items
+        transcript="Kiran ko 500g chai patti 180 aur 2 pack biscuit 40 likho",
+    )
+    assert customer.name == "Kiran"
+    assert credit_tx.total_amount == 220.0
+    assert customer.balance == 220.0
+    assert total_after_credit == 985.0 + 220.0
+
+    customer_paid, payment_tx, total_after_pay = record_payment_entry(
+        customer_name="kiran ji",  # Honorific & case-insensitive match
+        amount=100.0,
+        transcript="Kiran ji ne 100 rupaye jama kiye",
+    )
+    assert customer_paid.id == customer.id
+    assert customer_paid.balance == 120.0
+    assert total_after_pay == 985.0 + 120.0
+
+    # Undo the payment via HTTP DELETE
+    undo_pay = client.delete(f"/api/transactions/{payment_tx.id}")
+    assert undo_pay.status_code == 200
+    undo_pay_data = undo_pay.json()
+    assert undo_pay_data["customer"]["balance"] == 220.0
+    assert undo_pay_data["total_receivable"] == 985.0 + 220.0
+
+    # Undo the credit entry directly
+    customer_after_undo, total_after_undo = delete_transaction(credit_tx.id)
+    assert customer_after_undo is not None
+    assert customer_after_undo.balance == 0.0
+    assert total_after_undo == 985.0
+
+
+def test_ledger_search_and_customer_detail_and_delete(client: TestClient) -> None:
+    search_item = client.get("/api/ledger?q=chawal").json()
+    assert search_item["customer_count"] == 1
+    assert search_item["customers"][0]["name"] == "Priya"
+
+    priya_id = search_item["customers"][0]["id"]
+    detail = client.get(f"/api/customers/{priya_id}")
+    assert detail.status_code == 200
+    detail_json = detail.json()
+    assert detail_json["balance"] == 425.0
+    assert detail_json["whatsapp_url"].startswith("https://wa.me/?text=")
+    decoded = unquote(detail_json["whatsapp_url"].split("text=", 1)[1])
+    assert "Priya" in decoded
+    assert "425" in decoded
+
+    del_res = client.delete(f"/api/customers/{priya_id}")
+    assert del_res.status_code == 200
+    assert del_res.json()["total_receivable"] == 560.0  # 380 + 180
+
+    missing = client.delete("/api/transactions/999999")
+    assert missing.status_code == 404

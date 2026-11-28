@@ -1,0 +1,537 @@
+"""SQLite persistence, first-boot sample seeding, and ledger balance calculations."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Iterator
+
+from app.config import get_database_path
+from app.models import (
+    CustomerLedgerOut,
+    ExtractedItem,
+    LedgerSummaryOut,
+    TransactionItemOut,
+    TransactionOut,
+)
+from app.whatsapp import build_whatsapp_bill_url
+
+_HONORIFIC_RE = re.compile(r"\s+(?:ji|bhai|bhaiya|sir|madam|avaru|garu)$", re.IGNORECASE)
+
+
+def normalize_customer_name(name: str) -> str:
+    """Normalize customer names for case-insensitive and honorific-tolerant matching."""
+    cleaned = " ".join(name.strip().split())
+    cleaned = _HONORIFIC_RE.sub("", cleaned).strip()
+    return cleaned.lower()
+
+
+def clean_display_name(name: str) -> str:
+    """Format a customer's display name cleanly while preserving casing."""
+    cleaned = " ".join(name.strip().split())
+    cleaned = _HONORIFIC_RE.sub("", cleaned).strip()
+    if not cleaned:
+        return ""
+    if cleaned.islower() or cleaned.isupper():
+        return cleaned.title()
+    return cleaned
+
+
+def _utc_now_iso(offset_minutes: int = 0) -> str:
+    dt = datetime.now(timezone.utc) + timedelta(minutes=offset_minutes)
+    return dt.replace(microsecond=0).isoformat()
+
+
+@contextmanager
+def get_connection(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
+    """Yield an initialized SQLite connection with foreign keys enabled."""
+    target = db_path or get_database_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target), timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(db_path: Path | None = None, seed: bool = True) -> None:
+    """Create tables if needed and pre-seed sample Indian kirana ledger data once."""
+    with get_connection(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS app_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS customers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                normalized_name TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+                tx_type TEXT NOT NULL CHECK (tx_type IN ('credit', 'payment')),
+                total_amount REAL NOT NULL CHECK (total_amount >= 0),
+                transcript TEXT NOT NULL DEFAULT '',
+                language TEXT NOT NULL DEFAULT 'hinglish',
+                spoken_reply TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS transaction_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                quantity TEXT NOT NULL DEFAULT '1',
+                price REAL NOT NULL DEFAULT 0
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_customers_norm ON customers(normalized_name);
+            CREATE INDEX IF NOT EXISTS idx_tx_customer ON transactions(customer_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_items_tx ON transaction_items(transaction_id);
+            """
+        )
+
+        if seed:
+            seeded = conn.execute(
+                "SELECT value FROM app_meta WHERE key = 'initial_seed_done'"
+            ).fetchone()
+            customer_count = conn.execute("SELECT COUNT(*) AS cnt FROM customers").fetchone()["cnt"]
+            if seeded is None and customer_count == 0:
+                _seed_sample_data(conn)
+                conn.execute(
+                    "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('initial_seed_done', '1')"
+                )
+
+
+def _seed_sample_data(conn: sqlite3.Connection) -> None:
+    """Populate 3 realistic sample Indian shopkeeper accounts on first boot."""
+    samples = [
+        {
+            "name": "Ramesh",
+            "offset_min": -180,
+            "transactions": [
+                {
+                    "tx_type": "credit",
+                    "total_amount": 240.0,
+                    "transcript": "Ramesh ko 2 kilo aata 90 rupaye aur 1 liter sarson tel 150 rupaye udhaar likh do",
+                    "language": "hinglish",
+                    "spoken_reply": "Ramesh ke khaate mein ₹240 udhaar likh diya.",
+                    "offset_min": -180,
+                    "items": [
+                        ("Aata", "2 kilo", 90.0),
+                        ("Sarson Tel", "1 liter", 150.0),
+                    ],
+                },
+                {
+                    "tx_type": "credit",
+                    "total_amount": 140.0,
+                    "transcript": "Ramesh ko 1 kilo chini 48 rupaye aur chai patti 92 rupaye likh do",
+                    "language": "hinglish",
+                    "spoken_reply": "Ramesh ke khaate mein ₹140 aur joda gaya.",
+                    "offset_min": -45,
+                    "items": [
+                        ("Chini", "1 kilo", 48.0),
+                        ("Chai Patti", "250g", 92.0),
+                    ],
+                },
+            ],
+        },
+        {
+            "name": "Priya",
+            "offset_min": -120,
+            "transactions": [
+                {
+                    "tx_type": "credit",
+                    "total_amount": 525.0,
+                    "transcript": "Priya ke naam 5 kilo chawal 325 rupaye aur 2 kilo toor dal 200 rupaye udhaar likh do",
+                    "language": "hinglish",
+                    "spoken_reply": "Priya ke khaate mein ₹525 udhaar likh diya.",
+                    "offset_min": -120,
+                    "items": [
+                        ("Basmati Chawal", "5 kilo", 325.0),
+                        ("Toor Dal", "2 kilo", 200.0),
+                    ],
+                },
+                {
+                    "tx_type": "payment",
+                    "total_amount": 100.0,
+                    "transcript": "Priya ne 100 rupaye jama kar diye",
+                    "language": "hinglish",
+                    "spoken_reply": "Priya ka ₹100 jama darj kar liya.",
+                    "offset_min": -30,
+                    "items": [],
+                },
+            ],
+        },
+        {
+            "name": "Suresh",
+            "offset_min": -90,
+            "transactions": [
+                {
+                    "tx_type": "credit",
+                    "total_amount": 680.0,
+                    "transcript": "Suresh ko 10 kilo gehu 340, 2 liter doodh 140 aur masala pack 200 udhaar likho",
+                    "language": "hinglish",
+                    "spoken_reply": "Suresh ke khaate mein ₹680 udhaar likh diya.",
+                    "offset_min": -90,
+                    "items": [
+                        ("Gehu", "10 kilo", 340.0),
+                        ("Doodh", "2 liter", 140.0),
+                        ("Kitchen Masala Pack", "1 pack", 200.0),
+                    ],
+                },
+                {
+                    "tx_type": "payment",
+                    "total_amount": 500.0,
+                    "transcript": "Suresh ne 500 rupaye jama kar diye",
+                    "language": "hinglish",
+                    "spoken_reply": "Suresh ke ₹500 jama kar liye gaye.",
+                    "offset_min": -15,
+                    "items": [],
+                },
+            ],
+        },
+    ]
+
+    for sample in samples:
+        created_ts = _utc_now_iso(sample["offset_min"])
+        latest_ts = _utc_now_iso(sample["transactions"][-1]["offset_min"])
+        cur = conn.execute(
+            "INSERT INTO customers (name, normalized_name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            (sample["name"], normalize_customer_name(sample["name"]), created_ts, latest_ts),
+        )
+        customer_id = cur.lastrowid
+        for tx in sample["transactions"]:
+            tx_ts = _utc_now_iso(tx["offset_min"])
+            tx_cur = conn.execute(
+                """
+                INSERT INTO transactions
+                    (customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    customer_id,
+                    tx["tx_type"],
+                    tx["total_amount"],
+                    tx["transcript"],
+                    tx["language"],
+                    tx["spoken_reply"],
+                    tx_ts,
+                ),
+            )
+            tx_id = tx_cur.lastrowid
+            for item_name, qty, price in tx["items"]:
+                conn.execute(
+                    "INSERT INTO transaction_items (transaction_id, name, quantity, price) VALUES (?, ?, ?, ?)",
+                    (tx_id, item_name, qty, price),
+                )
+
+
+def _load_customer_transactions(conn: sqlite3.Connection, customer_id: int) -> list[TransactionOut]:
+    tx_rows = conn.execute(
+        """
+        SELECT id, customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at
+        FROM transactions
+        WHERE customer_id = ?
+        ORDER BY created_at DESC, id DESC
+        """,
+        (customer_id,),
+    ).fetchall()
+
+    if not tx_rows:
+        return []
+
+    tx_ids = [row["id"] for row in tx_rows]
+    placeholders = ",".join("?" for _ in tx_ids)
+    item_rows = conn.execute(
+        f"""
+        SELECT id, transaction_id, name, quantity, price
+        FROM transaction_items
+        WHERE transaction_id IN ({placeholders})
+        ORDER BY id ASC
+        """,
+        tx_ids,
+    ).fetchall()
+
+    items_by_tx: dict[int, list[TransactionItemOut]] = {}
+    for row in item_rows:
+        items_by_tx.setdefault(row["transaction_id"], []).append(
+            TransactionItemOut(
+                id=row["id"],
+                name=row["name"],
+                quantity=row["quantity"],
+                price=round(float(row["price"]), 2),
+            )
+        )
+
+    return [
+        TransactionOut(
+            id=row["id"],
+            customer_id=row["customer_id"],
+            tx_type=row["tx_type"],
+            total_amount=round(float(row["total_amount"]), 2),
+            transcript=row["transcript"],
+            language=row["language"],
+            spoken_reply=row["spoken_reply"],
+            created_at=row["created_at"],
+            items=items_by_tx.get(row["id"], []),
+        )
+        for row in tx_rows
+    ]
+
+
+def _build_customer_out(conn: sqlite3.Connection, row: sqlite3.Row) -> CustomerLedgerOut:
+    transactions = _load_customer_transactions(conn, row["id"])
+    total_credit = round(
+        sum(tx.total_amount for tx in transactions if tx.tx_type == "credit"), 2
+    )
+    total_paid = round(
+        sum(tx.total_amount for tx in transactions if tx.tx_type == "payment"), 2
+    )
+    balance = round(total_credit - total_paid, 2)
+    whatsapp_url = build_whatsapp_bill_url(
+        customer_name=row["name"],
+        balance=balance,
+        transactions=transactions,
+    )
+    return CustomerLedgerOut(
+        id=row["id"],
+        name=row["name"],
+        balance=balance,
+        total_credit=total_credit,
+        total_paid=total_paid,
+        transaction_count=len(transactions),
+        updated_at=row["updated_at"],
+        whatsapp_url=whatsapp_url,
+        transactions=transactions,
+    )
+
+
+def get_ledger_summary(search: str = "", db_path: Path | None = None) -> LedgerSummaryOut:
+    """Return all customers (optionally filtered) and total positive receivables."""
+    query = search.strip().lower()
+    with get_connection(db_path) as conn:
+        all_rows = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers ORDER BY updated_at DESC, id DESC"
+        ).fetchall()
+
+        all_customers = [_build_customer_out(conn, row) for row in all_rows]
+        total_receivable = round(sum(max(c.balance, 0.0) for c in all_customers), 2)
+
+        if query:
+            filtered = [
+                c
+                for c in all_customers
+                if query in c.name.lower()
+                or any(
+                    query in tx.transcript.lower()
+                    or any(query in item.name.lower() for item in tx.items)
+                    for tx in c.transactions
+                )
+            ]
+        else:
+            filtered = all_customers
+
+        return LedgerSummaryOut(
+            customers=filtered,
+            total_receivable=total_receivable,
+            customer_count=len(filtered),
+        )
+
+
+def get_total_receivable(db_path: Path | None = None) -> float:
+    """Return total positive udhaar receivable across all customers."""
+    return get_ledger_summary(db_path=db_path).total_receivable
+
+
+def find_customer_by_name(name: str, db_path: Path | None = None) -> CustomerLedgerOut | None:
+    """Look up a customer by normalized name without creating a new record."""
+    norm = normalize_customer_name(name)
+    if not norm:
+        return None
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE normalized_name = ?",
+            (norm,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _build_customer_out(conn, row)
+
+
+def get_customer_by_id(customer_id: int, db_path: Path | None = None) -> CustomerLedgerOut | None:
+    """Look up a customer by primary key."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            (customer_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return _build_customer_out(conn, row)
+
+
+def _get_or_create_customer_id(conn: sqlite3.Connection, raw_name: str, now_iso: str) -> int:
+    display = clean_display_name(raw_name)
+    norm = normalize_customer_name(raw_name)
+    if not norm:
+        raise ValueError("Customer name is required.")
+
+    existing = conn.execute(
+        "SELECT id FROM customers WHERE normalized_name = ?",
+        (norm,),
+    ).fetchone()
+    if existing is not None:
+        conn.execute("UPDATE customers SET updated_at = ? WHERE id = ?", (now_iso, existing["id"]))
+        return int(existing["id"])
+
+    cur = conn.execute(
+        "INSERT INTO customers (name, normalized_name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        (display, norm, now_iso, now_iso),
+    )
+    return int(cur.lastrowid)
+
+
+def record_credit_entry(
+    customer_name: str,
+    items: list[ExtractedItem],
+    total_amount: float,
+    transcript: str = "",
+    language: str = "hinglish",
+    spoken_reply: str = "",
+    db_path: Path | None = None,
+) -> tuple[CustomerLedgerOut, TransactionOut, float]:
+    """Insert a credit (udhaar) transaction and return updated customer, transaction, and total receivables."""
+    now_iso = _utc_now_iso()
+    cleaned_items = [
+        ExtractedItem(
+            name=item.name.strip() or "Item",
+            quantity=(item.quantity or "1").strip() or "1",
+            price=round(max(float(item.price), 0.0), 2),
+        )
+        for item in items
+        if item.name.strip() or item.price > 0
+    ]
+
+    items_sum = round(sum(item.price for item in cleaned_items), 2)
+    resolved_total = round(float(total_amount), 2) if total_amount > 0 else items_sum
+    if resolved_total <= 0:
+        raise ValueError("Credit amount must be greater than zero.")
+
+    if not cleaned_items:
+        cleaned_items = [ExtractedItem(name="General Udhaar", quantity="1", price=resolved_total)]
+
+    with get_connection(db_path) as conn:
+        customer_id = _get_or_create_customer_id(conn, customer_name, now_iso)
+        tx_cur = conn.execute(
+            """
+            INSERT INTO transactions
+                (customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at)
+            VALUES (?, 'credit', ?, ?, ?, ?, ?)
+            """,
+            (customer_id, resolved_total, transcript, language, spoken_reply, now_iso),
+        )
+        tx_id = int(tx_cur.lastrowid)
+
+        for item in cleaned_items:
+            conn.execute(
+                "INSERT INTO transaction_items (transaction_id, name, quantity, price) VALUES (?, ?, ?, ?)",
+                (tx_id, item.name, item.quantity, item.price),
+            )
+
+        row = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            (customer_id,),
+        ).fetchone()
+        customer_out = _build_customer_out(conn, row)
+        tx_out = next(tx for tx in customer_out.transactions if tx.id == tx_id)
+
+    total_receivable = get_total_receivable(db_path=db_path)
+    return customer_out, tx_out, total_receivable
+
+
+def record_payment_entry(
+    customer_name: str,
+    amount: float,
+    transcript: str = "",
+    language: str = "hinglish",
+    spoken_reply: str = "",
+    db_path: Path | None = None,
+) -> tuple[CustomerLedgerOut, TransactionOut, float]:
+    """Insert a payment (jama) transaction and return updated customer, transaction, and total receivables."""
+    resolved_amount = round(float(amount), 2)
+    if resolved_amount <= 0:
+        raise ValueError("Payment amount must be greater than zero.")
+
+    now_iso = _utc_now_iso()
+    with get_connection(db_path) as conn:
+        customer_id = _get_or_create_customer_id(conn, customer_name, now_iso)
+        tx_cur = conn.execute(
+            """
+            INSERT INTO transactions
+                (customer_id, tx_type, total_amount, transcript, language, spoken_reply, created_at)
+            VALUES (?, 'payment', ?, ?, ?, ?, ?)
+            """,
+            (customer_id, resolved_amount, transcript, language, spoken_reply, now_iso),
+        )
+        tx_id = int(tx_cur.lastrowid)
+
+        row = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            (customer_id,),
+        ).fetchone()
+        customer_out = _build_customer_out(conn, row)
+        tx_out = next(tx for tx in customer_out.transactions if tx.id == tx_id)
+
+    total_receivable = get_total_receivable(db_path=db_path)
+    return customer_out, tx_out, total_receivable
+
+
+def delete_transaction(transaction_id: int, db_path: Path | None = None) -> tuple[CustomerLedgerOut | None, float]:
+    """Delete a transaction (Undo) and recalculate the customer's running balance."""
+    with get_connection(db_path) as conn:
+        tx = conn.execute(
+            "SELECT id, customer_id FROM transactions WHERE id = ?",
+            (transaction_id,),
+        ).fetchone()
+        if tx is None:
+            raise KeyError(f"Transaction {transaction_id} not found")
+
+        customer_id = int(tx["customer_id"])
+        conn.execute("DELETE FROM transactions WHERE id = ?", (transaction_id,))
+        conn.execute(
+            "UPDATE customers SET updated_at = ? WHERE id = ?",
+            (_utc_now_iso(), customer_id),
+        )
+        row = conn.execute(
+            "SELECT id, name, normalized_name, created_at, updated_at FROM customers WHERE id = ?",
+            (customer_id,),
+        ).fetchone()
+        customer_out = _build_customer_out(conn, row) if row is not None else None
+
+    total_receivable = get_total_receivable(db_path=db_path)
+    return customer_out, total_receivable
+
+
+def delete_customer(customer_id: int, db_path: Path | None = None) -> float:
+    """Delete a customer and all their transactions."""
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM customers WHERE id = ?", (customer_id,))
+        if cur.rowcount == 0:
+            raise KeyError(f"Customer {customer_id} not found")
+    return get_total_receivable(db_path=db_path)

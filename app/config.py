@@ -1,0 +1,63 @@
+"""Configuration helpers for Zabaani with keyless-startup support."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Load .env if present; silently does nothing when missing (keyless startup).
+load_dotenv(override=False)
+
+_PLACEHOLDER_KEYS = {
+    "your_gemini_api_key_here",
+    "your-gemini-api-key",
+    "your_api_key_here",
+    "your-api-key",
+    "api_key_here",
+    "gemini_api_key_here",
+    "changeme",
+    "replace_me",
+    "none",
+    "null",
+    "undefined",
+}
+
+MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB inline audio cap
+
+
+def get_gemini_api_key() -> str:
+    """Return the configured Gemini API key string (stripped)."""
+    return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def is_valid_api_key(api_key: str | None) -> bool:
+    """Return True when the API key is present and not a template placeholder."""
+    if not api_key:
+        return False
+    cleaned = api_key.strip()
+    if not cleaned:
+        return False
+    lowered = cleaned.lower()
+    if lowered in _PLACEHOLDER_KEYS:
+        return False
+    if lowered.startswith(("your_", "your-", "<", "placeholder", "replace_")):
+        return False
+    return True
+
+
+def is_api_key_configured() -> bool:
+    """Check dynamically whether a usable GEMINI_API_KEY is available."""
+    return is_valid_api_key(get_gemini_api_key())
+
+
+def get_gemini_model() -> str:
+    """Return the configured Gemini model identifier."""
+    return os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+
+
+def get_database_path() -> Path:
+    """Return the resolved SQLite database file path."""
+    raw = os.getenv("DATABASE_PATH", "./data/zabaani.db").strip() or "./data/zabaani.db"
+    return Path(raw)

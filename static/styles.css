@@ -1,0 +1,223 @@
+/* Zabaani accessible high-contrast styles, reduced-motion controls, and native disclosure styling */
+
+:root {
+  color-scheme: light;
+  --accent-primary: #c2410c;
+  --accent-primary-hover: #9a3412;
+  --accent-recording: #b91c1c;
+  --focus-ring: #1d4ed8;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", "Noto Sans Kannada", sans-serif;
+}
+
+/* Ensure HTML [hidden] beats utility display classes like flex / inline-flex */
+[hidden] {
+  display: none !important;
+}
+
+/* Visually hidden utility keeping skip links and screen-reader live regions accessible */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 50;
+  padding: 0.65rem 1rem;
+  border-radius: 0.75rem;
+  background: #18181b;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.875rem;
+}
+
+/* High-contrast keyboard focus ring */
+:where(a:any-link, button, input, summary):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+/* Expand/Collapse All button label toggle */
+#toggle-all-btn[aria-expanded="true"] .expand-label,
+#toggle-all-btn[aria-expanded="false"] .collapse-label {
+  display: none;
+}
+
+/* Tactile microphone button & pulse ring */
+.mic-btn {
+  touch-action: manipulation;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.mic-btn:active {
+  transform: scale(0.97);
+}
+
+.mic-shell.is-recording .mic-btn {
+  background-color: var(--accent-recording);
+}
+
+.mic-pulse-ring {
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+  border: 3px solid rgba(185, 28, 28, 0.35);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mic-shell.is-recording .mic-pulse-ring {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mic-shell.is-recording .mic-pulse-ring {
+    animation: mic-pulse 1.5s ease-out infinite;
+  }
+}
+
+@keyframes mic-pulse {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+/* Live audio waveform bars */
+.wave-bar {
+  width: 5px;
+  height: 24px;
+  border-radius: 9999px;
+  background-color: #b91c1c;
+  transform: scaleY(var(--level, 0.3));
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wave-bar {
+    transition: transform 0.08s linear;
+  }
+}
+
+/* Processing spinner */
+.loading-spinner {
+  width: 1rem;
+  height: 1rem;
+  border-radius: 9999px;
+  border: 2.5px solid #fdba74;
+  border-top-color: #9a3412;
+  display: inline-block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading-spinner {
+    animation: spin-loader 0.8s linear infinite;
+  }
+}
+
+@keyframes spin-loader {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Native <details> / <summary> accordion styling per modern-web-guidance */
+.customer-card {
+  background: #ffffff;
+  border: 1px solid #d6d3d1;
+  border-radius: 1.25rem;
+  overflow: clip;
+}
+
+.customer-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.125rem;
+  min-height: 60px;
+  transition: background-color 0.15s ease;
+}
+
+.customer-summary::-webkit-details-marker {
+  display: none;
+}
+
+.customer-summary:hover {
+  background-color: #fafaf9;
+}
+
+.customer-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 800;
+  font-size: 1.05rem;
+  color: #18181b;
+}
+
+/* Custom chevron positioned directly next to customer name */
+.customer-summary-title::before {
+  content: "";
+  inline-size: 0.65rem;
+  block-size: 0.65rem;
+  flex-shrink: 0;
+  border-inline-end: 2.5px solid currentColor;
+  border-block-end: 2.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.customer-card[open] > .customer-summary .customer-summary-title::before {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .customer-summary-title::before {
+    transition: transform 0.2s ease;
+  }
+
+  .customer-card::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    contain: layout;
+    transition: block-size 0.25s ease-in-out, content-visibility 0.25s ease-in-out, display 0.25s ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+
+  .customer-card:not([open])::details-content {
+    block-size: 0;
+  }
+}
+
+/* Windows High Contrast / Forced Colors Mode support */
+@media (forced-colors: active) {
+  .customer-card,
+  .mic-btn,
+  #api-status-pill,
+  #key-warning-banner {
+    border: 2px solid CanvasText;
+  }
+
+  .mic-btn {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}

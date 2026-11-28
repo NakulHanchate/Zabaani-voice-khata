@@ -1,0 +1,206 @@
+"""API endpoint tests covering keyless startup, page load, and mocked Gemini flows."""
+
+from __future__ import annotations
+
+from urllib.parse import unquote
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.main as main_module
+from app.models import ExtractedItem, VoiceExtraction
+
+
+def test_health_and_status_without_env_key(client: TestClient) -> None:
+    health_res = client.get("/health")
+    assert health_res.status_code == 200
+    health_data = health_res.json()
+    assert health_data["status"] == "ok"
+    assert health_data["api_key_configured"] is False
+    assert health_data["key_status"] == "key not set"
+
+    status_res = client.get("/api/status")
+    assert status_res.status_code == 200
+    status_data = status_res.json()
+    assert status_data["status"] == "key not set"
+    assert status_data["api_key_configured"] is False
+
+
+def test_placeholder_api_key_treated_as_key_not_set(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "your_gemini_api_key_here")
+    res = client.get("/api/status")
+    assert res.status_code == 200
+    assert res.json()["status"] == "key not set"
+    assert res.json()["api_key_configured"] is False
+
+
+def test_main_page_and_static_assets_load_200_without_env(client: TestClient) -> None:
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Zabaani" in page.text
+    assert "Tap to Speak" in page.text
+    assert "X-Content-Type-Options" in page.headers
+
+    css = client.get("/static/styles.css")
+    assert css.status_code == 200
+
+    js = client.get("/static/app.js")
+    assert js.status_code == 200
+
+
+def test_voice_endpoint_returns_key_not_set_cleanly_when_missing(client: TestClient) -> None:
+    res = client.post(
+        "/api/voice",
+        files={"audio": ("sample.webm", b"dummy-audio-bytes", "audio/webm")},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is False
+    assert body["status"] == "key_not_set"
+    assert body["message"] == "key not set"
+    assert body["api_key_configured"] is False
+
+
+def test_voice_phrase_endpoint_returns_key_not_set_cleanly_when_missing(
+    client: TestClient,
+) -> None:
+    res = client.post(
+        "/api/voice/text",
+        json={"text": "Priya ka total baaki kitna hai?"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is False
+    assert body["status"] == "key_not_set"
+    assert body["message"] == "key not set"
+
+
+def test_voice_audio_end_to_end_with_mocked_gemini(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaMockedKeyForUnitTests12345")
+
+    def fake_extract_audio(_audio_bytes: bytes, mime_type: str | None = None) -> VoiceExtraction:
+        assert mime_type == "audio/webm;codecs=opus"
+        return VoiceExtraction(
+            transcript="Ramesh ko 2 kilo aata 90 rupaye aur 1 liter tel 140 rupaye udhaar likh do",
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="add_credit",
+            customer_name="Ramesh",
+            items=[
+                ExtractedItem(name="aata", quantity="2 kilo", price=90.0),
+                ExtractedItem(name="tel", quantity="1 liter", price=140.0),
+            ],
+            total_amount=230.0,
+            spoken_reply="Ramesh ke khaate mein ₹230 udhaar likh diya.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_audio", fake_extract_audio)
+
+    res = client.post(
+        "/api/voice",
+        files={"audio": ("clip.webm", b"\x1a\x45\xdf\xa3mock", "audio/webm")},
+        data={"mime_type": "audio/webm;codecs=opus"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["status"] == "success"
+    assert body["intent"] == "add_credit"
+    assert body["customer_name"] == "Ramesh"
+    assert body["total_amount"] == 230.0
+    # Seeded Ramesh had 380 -> now 380 + 230 = 610
+    assert body["customer"]["balance"] == 610.0
+    # Total seeded receivable was 985 -> now 985 + 230 = 1215
+    assert body["total_receivable"] == 1215.0
+    assert body["whatsapp_url"].startswith("https://wa.me/?text=")
+    decoded_wa = unquote(body["whatsapp_url"].split("text=", 1)[1])
+    assert "Ramesh" in decoded_wa
+    assert "aata" in decoded_wa
+    assert "610" in decoded_wa
+
+
+def test_voice_phrase_check_balance_reads_exact_sqlite_balance(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaMockedKeyForUnitTests12345")
+
+    def fake_extract_text(phrase: str) -> VoiceExtraction:
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="hinglish",
+            tts_locale="hi-IN",
+            intent="check_balance",
+            customer_name="Priya",
+            items=[],
+            total_amount=0.0,
+            spoken_reply="Priya ka balance check ho raha hai.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_extract_text)
+
+    res = client.post(
+        "/api/voice/text",
+        json={"text": "Priya ka total baaki kitna hai?"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["intent"] == "check_balance"
+    assert body["total_amount"] == 425.0
+    assert "425" in body["spoken_reply"]
+
+
+def test_voice_payment_flow_and_gemini_service_client_call(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import types as py_types
+    from app import gemini_service
+
+    assert gemini_service.normalize_audio_mime_type("audio/webm;codecs=opus") == "audio/webm"
+    assert gemini_service.normalize_audio_mime_type("audio/mp4;codecs=mp4a.40.2") == "audio/mp4"
+    assert gemini_service.normalize_audio_mime_type(None) == "audio/webm"
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaMockedKeyForUnitTests12345")
+
+    captured_calls: list[dict[str, object]] = []
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            captured_calls.append(kwargs)
+            parsed = VoiceExtraction(
+                transcript="Suresh ne 180 rupaye jama kar diye",
+                detected_language="hinglish",
+                tts_locale="hi-IN",
+                intent="record_payment",
+                customer_name="Suresh",
+                items=[],
+                total_amount=180.0,
+                spoken_reply="Suresh ke ₹180 jama ho gaye.",
+            )
+            return py_types.SimpleNamespace(parsed=parsed, text=parsed.model_dump_json())
+
+    class FakeClient:
+        def __init__(self, api_key: str):
+            self.api_key = api_key
+            self.models = FakeModels()
+
+    monkeypatch.setattr(gemini_service.genai, "Client", FakeClient)
+
+    res = client.post(
+        "/api/voice",
+        files={"audio": ("pay.ogg", b"fake-ogg-bytes", "audio/ogg;codecs=opus")},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is True
+    assert body["intent"] == "record_payment"
+    # Seeded Suresh had 180 -> 180 - 180 = 0
+    assert body["customer"]["balance"] == 0.0
+    assert body["total_receivable"] == 805.0  # 380 (Ramesh) + 425 (Priya)
+    assert len(captured_calls) == 1
+    assert captured_calls[0]["model"] == "gemini-2.5-flash"
+

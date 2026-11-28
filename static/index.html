@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Zabaani — Voice-First Digital Khata &amp; Bill Generator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="bg-[#FAF7F2] text-zinc-900 antialiased min-h-screen flex flex-col">
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <!-- Centralized Live Regions for Screen Readers -->
+  <div id="live-polite" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  <div id="live-assertive" class="visually-hidden" aria-live="assertive" aria-atomic="true"></div>
+
+  <!-- Top App Bar -->
+  <header class="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-stone-300 shadow-xs">
+    <div class="max-w-3xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <div class="w-10 h-10 rounded-xl bg-[#C2410C] text-white flex items-center justify-center shadow-xs" aria-hidden="true">
+          <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
+            <path d="M12 7v5"/>
+            <path d="M9.5 9.5h5"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-xl font-extrabold tracking-tight text-zinc-900 leading-tight">Zabaani</h1>
+          <p class="text-xs font-medium text-zinc-600">Bolo aur Bill Banao · Digital Khata</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3">
+        <!-- Total Udhaar Receivable Badge -->
+        <div class="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center gap-1.5">
+          <span class="text-xs font-semibold uppercase tracking-wide text-amber-900">Total Udhaar</span>
+          <span id="total-receivable-badge" class="text-base font-extrabold text-[#B45309] tabular-nums">₹0</span>
+        </div>
+
+        <!-- API Key Readiness Pill -->
+        <div id="api-status-pill" class="px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-stone-100 border-stone-300 text-zinc-800">
+          <span id="api-status-icon" aria-hidden="true">●</span>
+          <span id="api-status-text">Checking...</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1" class="flex-1 w-full max-w-3xl mx-auto px-4 py-5 space-y-6">
+    <!-- Keyless / API Key Status Alert Banner -->
+    <div id="key-warning-banner" role="alert" hidden class="rounded-2xl border-2 border-red-700 bg-red-50 p-4 text-red-950 shadow-xs">
+      <div class="flex items-start gap-3">
+        <span class="text-xl leading-none mt-0.5" aria-hidden="true">⚠</span>
+        <div class="flex-1 space-y-1">
+          <p class="text-sm font-extrabold uppercase tracking-wide">
+            Gemini API Status: <span class="underline">key not set</span>
+          </p>
+          <p class="text-sm text-red-900">
+            Running in offline demo ledger mode with sample khata entries. Add a valid
+            <code class="px-1.5 py-0.5 rounded bg-red-100 font-mono text-xs border border-red-200">GEMINI_API_KEY</code>
+            in <code class="px-1.5 py-0.5 rounded bg-red-100 font-mono text-xs border border-red-200">.env</code> and restart to process live Hindi, Hinglish, Kannada, or English voice commands.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Transient Error / Info Banner -->
+    <div id="feedback-banner" role="alert" hidden class="rounded-2xl border border-amber-400 bg-amber-50 p-3.5 text-amber-950 flex items-start justify-between gap-3">
+      <div class="flex items-start gap-2.5">
+        <span aria-hidden="true" class="font-bold">!</span>
+        <p id="feedback-banner-text" class="text-sm font-medium"></p>
+      </div>
+      <button type="button" id="dismiss-feedback-btn" class="min-w-[36px] min-h-[36px] rounded-lg px-2 text-xs font-bold border border-amber-400 bg-white text-amber-950 hover:bg-amber-100">
+        Close
+      </button>
+    </div>
+
+    <!-- Hero Voice Capture Section -->
+    <section aria-labelledby="voice-heading" class="rounded-3xl bg-white border border-stone-300 shadow-sm p-5 sm:p-7 text-center space-y-5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs font-bold text-[#9A3412]">
+          <span aria-hidden="true">🎙️</span>
+          Hindi · Hinglish · ಕನ್ನಡ · English
+        </span>
+        <button
+          type="button"
+          id="mute-tts-btn"
+          aria-pressed="false"
+          class="min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-semibold text-zinc-800 inline-flex items-center gap-1.5"
+        >
+          <span id="mute-tts-icon" aria-hidden="true">🔊</span>
+          <span id="mute-tts-label">Voice Reply On</span>
+        </button>
+      </div>
+
+      <div class="space-y-1.5">
+        <h2 id="voice-heading" class="text-2xl sm:text-3xl font-extrabold text-zinc-900 tracking-tight">
+          Speak to Update Khata
+        </h2>
+        <p id="mic-subtitle" class="text-sm text-zinc-700 max-w-md mx-auto">
+          Tap or hold the mic to record credit, payment received, or balance check.
+        </p>
+      </div>
+
+      <!-- Large Tactile Hold / Tap to Speak Button -->
+      <div class="flex flex-col items-center justify-center gap-3 py-1">
+        <div class="mic-shell relative inline-flex items-center justify-center">
+          <span class="mic-pulse-ring" aria-hidden="true"></span>
+          <button
+            type="button"
+            id="mic-button"
+            aria-pressed="false"
+            aria-describedby="mic-status-text"
+            class="mic-btn relative z-10 w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-[#C2410C] hover:bg-[#9A3412] text-white shadow-lg flex flex-col items-center justify-center gap-1.5 select-none"
+          >
+            <svg id="mic-icon-idle" aria-hidden="true" viewBox="0 0 24 24" class="w-10 h-10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" x2="12" y1="19" y2="22"/>
+            </svg>
+            <svg id="mic-icon-stop" aria-hidden="true" hidden viewBox="0 0 24 24" class="w-10 h-10" fill="currentColor">
+              <rect x="6" y="6" width="12" height="12" rx="2"/>
+            </svg>
+            <span id="mic-button-label" class="text-sm font-extrabold tracking-wide">Tap to Speak</span>
+          </button>
+        </div>
+
+        <!-- Live Recording Timer & Waveform -->
+        <div id="recording-telemetry" hidden class="flex flex-col items-center gap-2">
+          <div class="flex items-center gap-2 px-3 py-1 rounded-full bg-red-50 border border-red-300 text-red-800 text-sm font-bold tabular-nums">
+            <span class="w-2.5 h-2.5 rounded-full bg-red-600" aria-hidden="true"></span>
+            <span>Recording</span>
+            <span id="recording-timer">00:00</span>
+          </div>
+          <div id="waveform" class="waveform-bars flex items-center justify-center gap-1 h-8" aria-hidden="true">
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+          </div>
+        </div>
+
+        <!-- Processing Indicator -->
+        <div id="processing-indicator" hidden class="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-orange-50 border border-orange-300 text-[#9A3412] text-sm font-bold">
+          <span class="loading-spinner" aria-hidden="true"></span>
+          <span>Understanding your voice note with Gemini...</span>
+        </div>
+
+        <p id="mic-status-text" class="text-xs font-medium text-zinc-600">
+          Tap once to start &amp; tap again to stop — or press and hold while speaking.
+        </p>
+      </div>
+
+      <!-- 3 Clickable Example Phrases -->
+      <div class="pt-2 border-t border-stone-200 text-left space-y-2.5">
+        <p class="text-xs font-bold uppercase tracking-wider text-zinc-600">
+          Try saying (tap an example to test):
+        </p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            type="button"
+            class="example-phrase-btn min-h-[48px] text-left p-3 rounded-2xl border border-stone-300 bg-stone-50 hover:bg-orange-50 hover:border-orange-400 transition-colors"
+            data-phrase="Ramesh ko 2 kilo aata 90 rupaye aur 1 liter tel 140 rupaye udhaar likh do"
+          >
+            <span class="block text-[11px] font-extrabold uppercase tracking-wide text-[#C2410C]">+ Add Udhaar</span>
+            <span class="block text-xs font-medium text-zinc-800 mt-0.5">“Ramesh ko 2 kilo aata 90 rupaye aur 1 liter tel 140 rupaye udhaar likh do”</span>
+          </button>
+
+          <button
+            type="button"
+            class="example-phrase-btn min-h-[48px] text-left p-3 rounded-2xl border border-stone-300 bg-stone-50 hover:bg-emerald-50 hover:border-emerald-400 transition-colors"
+            data-phrase="Suresh ne 500 rupaye jama kar diye"
+          >
+            <span class="block text-[11px] font-extrabold uppercase tracking-wide text-[#047857]">✓ Payment Received</span>
+            <span class="block text-xs font-medium text-zinc-800 mt-0.5">“Suresh ne 500 rupaye jama kar diye”</span>
+          </button>
+
+          <button
+            type="button"
+            class="example-phrase-btn min-h-[48px] text-left p-3 rounded-2xl border border-stone-300 bg-stone-50 hover:bg-sky-50 hover:border-sky-400 transition-colors"
+            data-phrase="Priya ka total baaki kitna hai?"
+          >
+            <span class="block text-[11px] font-extrabold uppercase tracking-wide text-sky-800">? Check Balance</span>
+            <span class="block text-xs font-medium text-zinc-800 mt-0.5">“Priya ka total baaki kitna hai?”</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Result Card (Visible After Voice / Example Processing) -->
+    <section id="result-section" aria-labelledby="result-heading" hidden class="rounded-3xl bg-white border-2 border-stone-300 shadow-sm p-5 space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <span id="result-intent-badge" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold border"></span>
+            <span id="result-lang-badge" class="text-xs font-semibold text-zinc-600"></span>
+          </div>
+          <h2 id="result-heading" class="text-xl font-extrabold text-zinc-900">Transaction Result</h2>
+        </div>
+
+        <div class="text-right">
+          <span class="block text-xs font-semibold uppercase tracking-wide text-zinc-600" id="result-amount-label">Amount</span>
+          <span id="result-amount" class="text-2xl font-extrabold text-zinc-900 tabular-nums">₹0</span>
+        </div>
+      </div>
+
+      <!-- Transcript Quote -->
+      <div class="rounded-2xl bg-stone-50 border border-stone-200 p-3.5">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-600 mb-1">Transcript</p>
+        <p id="result-transcript" class="text-sm font-medium text-zinc-900"></p>
+      </div>
+
+      <!-- Extracted Items Table -->
+      <div id="result-items-container" hidden class="overflow-x-auto rounded-2xl border border-stone-200">
+        <table class="w-full text-left text-sm border-collapse">
+          <caption class="visually-hidden">Extracted bill items</caption>
+          <thead class="bg-stone-100 text-zinc-700 text-xs uppercase">
+            <tr>
+              <th scope="col" class="py-2 px-3 font-bold">Item</th>
+              <th scope="col" class="py-2 px-3 font-bold">Qty</th>
+              <th scope="col" class="py-2 px-3 font-bold text-right">Price</th>
+            </tr>
+          </thead>
+          <tbody id="result-items-body" class="divide-y divide-stone-200"></tbody>
+        </table>
+      </div>
+
+      <!-- Spoken Reply Confirmation -->
+      <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5 flex items-center justify-between gap-3">
+        <div>
+          <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-900">Zabaani Confirmation</p>
+          <p id="result-reply" class="text-sm font-bold text-emerald-950 mt-0.5"></p>
+        </div>
+        <button
+          type="button"
+          id="replay-reply-btn"
+          class="min-h-[44px] px-3 py-2 rounded-xl border border-emerald-300 bg-white hover:bg-emerald-100 text-xs font-bold text-emerald-950 shrink-0"
+        >
+          🔊 Replay
+        </button>
+      </div>
+
+      <!-- Action Buttons: WhatsApp + Quick Undo -->
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <a
+          id="result-whatsapp-link"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          hidden
+          class="min-h-[48px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-2xl bg-[#047857] hover:bg-[#065F46] text-white font-bold text-sm shadow-xs"
+        >
+          <span aria-hidden="true">💬</span>
+          <span>Send on WhatsApp</span>
+        </a>
+
+        <button
+          type="button"
+          id="result-undo-btn"
+          hidden
+          class="min-h-[48px] px-4 py-2.5 rounded-2xl border border-red-300 bg-red-50 hover:bg-red-100 text-red-900 font-bold text-sm inline-flex items-center justify-center gap-1.5"
+        >
+          <span aria-hidden="true">↩</span>
+          <span>Undo Entry</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Customer Ledger Section -->
+    <section id="ledger-section" class="accordion space-y-4" aria-labelledby="ledger-heading">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 id="ledger-heading" class="text-xl font-extrabold text-zinc-900">Customer Khata Ledger</h2>
+          <p id="ledger-count-summary" class="text-xs font-medium text-zinc-600">Loading customers...</p>
+        </div>
+
+        <button
+          type="button"
+          id="toggle-all-btn"
+          aria-expanded="false"
+          class="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-zinc-800"
+        >
+          <span class="expand-label">Expand All</span>
+          <span class="collapse-label">Collapse All</span>
+        </button>
+      </div>
+
+      <!-- Search Landmark -->
+      <search>
+        <form id="ledger-search-form" class="relative">
+          <label for="customer-search" class="block text-xs font-bold uppercase tracking-wider text-zinc-700 mb-1.5">
+            Search customer or item
+          </label>
+          <div class="flex gap-2">
+            <input
+              type="search"
+              id="customer-search"
+              name="q"
+              placeholder="Type name or item (e.g. Ramesh, aata)..."
+              class="flex-1 min-h-[48px] px-4 py-2.5 rounded-2xl border border-stone-400 bg-white text-zinc-900 text-sm font-medium placeholder:text-zinc-500"
+            >
+            <button
+              type="button"
+              id="clear-search-btn"
+              hidden
+              class="min-h-[48px] px-4 rounded-2xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-zinc-800"
+            >
+              Clear
+            </button>
+          </div>
+        </form>
+      </search>
+
+      <!-- Ledger List Container -->
+      <div id="ledger-list" class="space-y-3"></div>
+
+      <!-- Empty State -->
+      <div id="ledger-empty" hidden class="rounded-3xl bg-white border border-stone-300 p-8 text-center space-y-2">
+        <p class="text-base font-bold text-zinc-800">No matching khata accounts found</p>
+        <p class="text-sm text-zinc-600">Tap the microphone above and say a customer's name to create an entry.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-stone-300 bg-white mt-8">
+    <div class="max-w-3xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600">
+      <span><strong>Zabaani</strong> · Voice-First Digital Khata for Small Businesses</span>
+      <span>Powered by Gemini 2.5 Flash &amp; SQLite</span>
+    </div>
+  </footer>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

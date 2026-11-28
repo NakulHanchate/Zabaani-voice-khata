@@ -1,0 +1,19 @@
+services:
+  zabaani:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: zabaani-app
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash}
+      - DATABASE_PATH=/app/data/zabaani.db
+      - PORT=8000
+    volumes:
+      - zabaani_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  zabaani_data:
