@@ -1,20 +1,154 @@
 /* Zabaani accessible high-contrast styles, reduced-motion controls, and native disclosure styling */
 
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --accent-primary: #c2410c;
   --accent-primary-hover: #9a3412;
   --accent-recording: #b91c1c;
-  --focus-ring: #1d4ed8;
+  --focus-ring: light-dark(#1d4ed8, #60a5fa);
+
+  --z-bg-page: #faf7f2;
+  --z-bg-card: #ffffff;
+  --z-bg-header: rgba(255, 255, 255, 0.95);
+  --z-bg-subtle: #fafaf9;
+  --z-bg-muted: #f5f5f4;
+  --z-bg-chip: #e7e5e4;
+  --z-border: #d6d3d1;
+  --z-border-soft: #e7e5e4;
+  --z-border-strong: #a8a29e;
+  --z-text-main: #18181b;
+  --z-text-body: #27272a;
+  --z-text-secondary: #3f3f46;
+  --z-text-muted: #52525b;
+  --z-orange-bg: #fff7ed;
+  --z-orange-tint: #ffedd5;
+  --z-orange-border: #fed7aa;
+  --z-orange-text: #9a3412;
+  --z-orange-accent: #c2410c;
+  --z-emerald-bg: #ecfdf5;
+  --z-emerald-tint: #d1fae5;
+  --z-emerald-border: #a7f3d0;
+  --z-emerald-text: #065f46;
+  --z-amber-bg: #fffbeb;
+  --z-amber-tint: #fef3c7;
+  --z-amber-border: #fcd34d;
+  --z-amber-text: #78350f;
+  --z-amber-accent: #b45309;
+  --z-red-bg: #fef2f2;
+  --z-red-tint: #fee2e2;
+  --z-red-border: #fca5a5;
+  --z-red-text: #7f1d1d;
+  --z-sky-bg: #f0f9ff;
+  --z-sky-tint: #e0f2fe;
+  --z-sky-border: #7dd3fc;
+  --z-sky-text: #0c4a6e;
+  --z-indigo-bg: #eef2ff;
+  --z-indigo-tint: #c7d2fe;
+  --z-indigo-text: #1e1b4b;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+  --z-bg-page: #121110;
+  --z-bg-card: #1c1917;
+  --z-bg-header: rgba(28, 25, 23, 0.96);
+  --z-bg-subtle: #292524;
+  --z-bg-muted: #262321;
+  --z-bg-chip: #3f3b38;
+  --z-border: #44403c;
+  --z-border-soft: #3a3633;
+  --z-border-strong: #57534e;
+  --z-text-main: #fafaf9;
+  --z-text-body: #f5f5f4;
+  --z-text-secondary: #e7e5e4;
+  --z-text-muted: #d6d3d1;
+  --z-orange-bg: #3a1d0d;
+  --z-orange-tint: #4d2410;
+  --z-orange-border: #9a3412;
+  --z-orange-text: #fdba74;
+  --z-orange-accent: #fb923c;
+  --z-emerald-bg: #0b2920;
+  --z-emerald-tint: #064e3b;
+  --z-emerald-border: #047857;
+  --z-emerald-text: #6ee7b7;
+  --z-amber-bg: #342307;
+  --z-amber-tint: #451a03;
+  --z-amber-border: #b45309;
+  --z-amber-text: #fde68a;
+  --z-amber-accent: #fbbf24;
+  --z-red-bg: #3a1216;
+  --z-red-tint: #4c0519;
+  --z-red-border: #b91c1c;
+  --z-red-text: #fecaca;
+  --z-sky-bg: #0c2638;
+  --z-sky-tint: #075985;
+  --z-sky-border: #0284c7;
+  --z-sky-text: #bae6fd;
+  --z-indigo-bg: #1e1b4b;
+  --z-indigo-tint: #312e81;
+  --z-indigo-text: #e0e7ff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:has(> head > meta[name="color-scheme"][content="light dark"]) {
+    --z-bg-page: #121110;
+    --z-bg-card: #1c1917;
+    --z-bg-header: rgba(28, 25, 23, 0.96);
+    --z-bg-subtle: #292524;
+    --z-bg-muted: #262321;
+    --z-bg-chip: #3f3b38;
+    --z-border: #44403c;
+    --z-border-soft: #3a3633;
+    --z-border-strong: #57534e;
+    --z-text-main: #fafaf9;
+    --z-text-body: #f5f5f4;
+    --z-text-secondary: #e7e5e4;
+    --z-text-muted: #d6d3d1;
+    --z-orange-bg: #3a1d0d;
+    --z-orange-tint: #4d2410;
+    --z-orange-border: #9a3412;
+    --z-orange-text: #fdba74;
+    --z-orange-accent: #fb923c;
+    --z-emerald-bg: #0b2920;
+    --z-emerald-tint: #064e3b;
+    --z-emerald-border: #047857;
+    --z-emerald-text: #6ee7b7;
+    --z-amber-bg: #342307;
+    --z-amber-tint: #451a03;
+    --z-amber-border: #b45309;
+    --z-amber-text: #fde68a;
+    --z-amber-accent: #fbbf24;
+    --z-red-bg: #3a1216;
+    --z-red-tint: #4c0519;
+    --z-red-border: #b91c1c;
+    --z-red-text: #fecaca;
+    --z-sky-bg: #0c2638;
+    --z-sky-tint: #075985;
+    --z-sky-border: #0284c7;
+    --z-sky-text: #bae6fd;
+    --z-indigo-bg: #1e1b4b;
+    --z-indigo-tint: #312e81;
+    --z-indigo-text: #e0e7ff;
+  }
 }
 
 html {
   font-size: 100%;
 }
 
+html.text-large {
+  font-size: 112.5%;
+}
+
 body {
   font-family: "Inter", "Noto Sans Devanagari", "Noto Sans Kannada", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   line-height: 1.5;
+  background-color: var(--z-bg-page);
+  color: var(--z-text-main);
   overflow-x: clip;
 }
 
@@ -433,4 +567,93 @@ dialog::backdrop {
   .toast-snackbar {
     inset-block-end: 1.5rem;
   }
+}
+
+/* Semantic surface, text, border & badge mappings for automatic & toggled Dark Mode */
+body.bg-\[\#FAF7F2\] { background-color: var(--z-bg-page); color: var(--z-text-main); }
+header.sticky { background-color: var(--z-bg-header); }
+footer { background-color: var(--z-bg-card); border-color: var(--z-border); }
+.bg-white { background-color: var(--z-bg-card); }
+.bg-stone-50 { background-color: var(--z-bg-subtle); }
+.bg-stone-100 { background-color: var(--z-bg-muted); }
+.bg-stone-200 { background-color: var(--z-bg-chip); }
+.border-stone-200 { border-color: var(--z-border-soft); }
+.border-stone-300 { border-color: var(--z-border); }
+.border-stone-400 { border-color: var(--z-border-strong); }
+.divide-stone-200 > :not(:last-child) { border-color: var(--z-border-soft); }
+.text-zinc-900 { color: var(--z-text-main); }
+.text-zinc-800 { color: var(--z-text-body); }
+.text-zinc-700 { color: var(--z-text-secondary); }
+.text-zinc-600 { color: var(--z-text-muted); }
+
+.bg-orange-50 { background-color: var(--z-orange-bg); }
+.bg-orange-100 { background-color: var(--z-orange-tint); }
+.border-orange-200, .border-orange-300 { border-color: var(--z-orange-border); }
+.text-\[\#9A3412\] { color: var(--z-orange-text); }
+.text-\[\#C2410C\] { color: var(--z-orange-accent); }
+
+.bg-emerald-50 { background-color: var(--z-emerald-bg); }
+.bg-emerald-100 { background-color: var(--z-emerald-tint); }
+.border-emerald-200, .border-emerald-300 { border-color: var(--z-emerald-border); }
+.text-emerald-900, .text-emerald-950, .text-\[\#047857\] { color: var(--z-emerald-text); }
+
+.bg-amber-50 { background-color: var(--z-amber-bg); }
+.bg-amber-100 { background-color: var(--z-amber-tint); }
+.border-amber-300, .border-amber-400 { border-color: var(--z-amber-border); }
+.text-amber-900, .text-amber-950 { color: var(--z-amber-text); }
+.text-\[\#B45309\] { color: var(--z-amber-accent); }
+
+.bg-red-50 { background-color: var(--z-red-bg); }
+.bg-red-100 { background-color: var(--z-red-tint); }
+.border-red-200, .border-red-300, .border-red-400 { border-color: var(--z-red-border); }
+.text-red-700, .text-red-800, .text-red-900, .text-red-950 { color: var(--z-red-text); }
+
+.bg-sky-50 { background-color: var(--z-sky-bg); }
+.bg-sky-100 { background-color: var(--z-sky-tint); }
+.border-sky-300 { border-color: var(--z-sky-border); }
+.text-sky-800, .text-sky-900 { color: var(--z-sky-text); }
+
+.bg-indigo-50 { background-color: var(--z-indigo-bg); }
+.bg-indigo-200 { background-color: var(--z-indigo-tint); }
+.text-indigo-950 { color: var(--z-indigo-text); }
+
+.bottom-nav { background: var(--z-bg-header); border-top-color: var(--z-border); }
+.nav-link { color: var(--z-text-secondary); }
+.nav-link:hover { background-color: var(--z-bg-muted); }
+.nav-link[aria-current="page"] { color: var(--z-orange-text); background-color: var(--z-orange-bg); }
+.mobile-center-mic { border-color: var(--z-bg-page); }
+
+.customer-card { background: var(--z-bg-card); border-color: var(--z-border); }
+.customer-summary:hover { background-color: var(--z-bg-subtle); }
+.customer-summary-title { color: var(--z-text-main); }
+.customer-avatar--0 { background-color: var(--z-orange-tint); color: var(--z-orange-text); }
+.customer-avatar--1 { background-color: var(--z-emerald-tint); color: var(--z-emerald-text); }
+.customer-avatar--2 { background-color: var(--z-sky-tint); color: var(--z-sky-text); }
+.customer-avatar--3 { background-color: var(--z-amber-tint); color: var(--z-amber-text); }
+
+.ledger-skeleton-card { background: var(--z-bg-subtle); border-color: var(--z-border-soft); }
+.skeleton-line { background-color: var(--z-border); }
+
+/* Active theme choice button highlight */
+.theme-choice-btn[aria-pressed="true"],
+#large-text-toggle-btn[aria-pressed="true"] {
+  background-color: var(--z-orange-bg);
+  border-color: var(--accent-primary);
+  color: var(--z-orange-text);
+  font-weight: 800;
+}
+
+/* Preserve high-contrast white quiet zone for camera-scannable UPI QR SVGs even in Dark Mode */
+#upi-qr-svg-container,
+#upi-qr-svg-container svg {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+/* Ensure solid CTA buttons always preserve white text contrast on saturated fills */
+a.bg-\[\#047857\],
+button.bg-\[\#047857\],
+button.bg-\[\#C2410C\],
+button.bg-red-800 {
+  color: #ffffff;
 }

@@ -17,6 +17,8 @@ const dateFormatter = new Intl.DateTimeFormat('en-IN', {
 });
 
 const SESSION_KEY_STORAGE = 'zabaani_gemini_api_key';
+const THEME_STORAGE_KEY = 'zabaani_theme';
+const LARGE_TEXT_STORAGE_KEY = 'zabaani_large_text';
 
 const state = {
   apiKeyConfigured: false,
@@ -93,6 +95,8 @@ const els = {
   settingsSection: document.getElementById('settings-section'),
   settingsKeyBtn: document.getElementById('settings-key-btn'),
   settingsTtsBtn: document.getElementById('settings-tts-btn'),
+  themeChoiceBtns: Array.from(document.querySelectorAll('.theme-choice-btn')),
+  largeTextToggleBtn: document.getElementById('large-text-toggle-btn'),
   settingsShopInfo: document.getElementById('settings-shop-info'),
   lockKhataBtn: document.getElementById('lock-khata-btn'),
   pinLockSection: document.getElementById('pin-lock-section'),
@@ -197,6 +201,62 @@ const els = {
   livePolite: document.getElementById('live-polite'),
   liveAssertive: document.getElementById('live-assertive'),
 };
+
+function readStoredTheme() {
+  try {
+    const val = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return val === 'light' || val === 'dark' ? val : 'system';
+  } catch {
+    return 'system';
+  }
+}
+
+function applyThemePreference(mode, persist = true) {
+  const normalized = mode === 'light' || mode === 'dark' ? mode : 'system';
+  const metaScheme = document.querySelector('meta[name="color-scheme"]');
+  if (metaScheme) {
+    metaScheme.setAttribute('content', normalized === 'system' ? 'light dark' : normalized);
+  }
+  if (persist) {
+    try {
+      if (normalized === 'system') {
+        window.localStorage.removeItem(THEME_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(THEME_STORAGE_KEY, normalized);
+      }
+    } catch {
+      // Ignore storage failures
+    }
+  }
+  for (const btn of els.themeChoiceBtns || []) {
+    const isSelected = btn.dataset.themeChoice === normalized;
+    btn.setAttribute('aria-pressed', String(isSelected));
+  }
+}
+
+function readStoredLargeText() {
+  try {
+    return window.localStorage.getItem(LARGE_TEXT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function applyLargeTextPreference(enabled, persist = true) {
+  const isLarge = Boolean(enabled);
+  document.documentElement.classList.toggle('text-large', isLarge);
+  if (persist) {
+    try {
+      window.localStorage.setItem(LARGE_TEXT_STORAGE_KEY, isLarge ? '1' : '0');
+    } catch {
+      // Ignore storage failures
+    }
+  }
+  if (els.largeTextToggleBtn) {
+    els.largeTextToggleBtn.setAttribute('aria-pressed', String(isLarge));
+    els.largeTextToggleBtn.textContent = isLarge ? 'Large Text: On' : 'Large Text: Off';
+  }
+}
 
 function getSessionApiKey() {
   try {
@@ -2634,6 +2694,39 @@ if (els.toastDismissBtn) {
     hideToast();
   });
 }
+
+if (els.toastDismissBtn) {
+  els.toastDismissBtn.addEventListener('click', () => {
+    hideToast();
+  });
+}
+
+for (const btn of els.themeChoiceBtns || []) {
+  btn.addEventListener('click', () => {
+    const choice = btn.dataset.themeChoice || 'system';
+    applyThemePreference(choice, true);
+    announce(`Theme set to ${choice}.`);
+  });
+}
+
+if (els.largeTextToggleBtn) {
+  els.largeTextToggleBtn.addEventListener('click', () => {
+    const next = !document.documentElement.classList.contains('text-large');
+    applyLargeTextPreference(next, true);
+    announce(next ? 'Large text enabled.' : 'Standard text size enabled.');
+  });
+}
+
+window.addEventListener('storage', (event) => {
+  if (event.key === THEME_STORAGE_KEY) {
+    applyThemePreference(readStoredTheme(), false);
+  } else if (event.key === LARGE_TEXT_STORAGE_KEY) {
+    applyLargeTextPreference(readStoredLargeText(), false);
+  }
+});
+
+applyThemePreference(readStoredTheme(), false);
+applyLargeTextPreference(readStoredLargeText(), false);
 
 if ('speechSynthesis' in window) {
   window.speechSynthesis.getVoices();

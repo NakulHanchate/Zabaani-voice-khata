@@ -4,6 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#C2410C">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var zTheme = localStorage.getItem('zabaani_theme');
+      if (zTheme === 'light' || zTheme === 'dark') {
+        var metaScheme = document.querySelector('meta[name="color-scheme"]');
+        if (metaScheme) metaScheme.setAttribute('content', zTheme);
+      }
+      if (localStorage.getItem('zabaani_large_text') === '1') {
+        document.documentElement.classList.add('text-large');
+      }
+    } catch {}
+  </script>
   <title>Zabaani — Voice-First Digital Khata &amp; Bill Generator</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23C2410C'%3E%3Crect width='24' height='24' rx='6'/%3E%3Cpath d='M12 6v12M6 12h12' stroke='white' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -890,6 +903,52 @@
             class="min-h-[44px] px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold"
           >
             Toggle Voice Reply
+          </button>
+        </div>
+
+        <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-600">Theme Appearance</p>
+          <p class="text-xs text-zinc-700">Choose system automatic, crisp daylight, or high-contrast dark mode.</p>
+          <div id="theme-toggle-group" class="flex flex-wrap gap-2" role="group" aria-label="Color theme">
+            <button
+              type="button"
+              data-theme-choice="system"
+              aria-pressed="true"
+              class="theme-choice-btn min-h-[44px] px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold"
+            >
+              System
+            </button>
+            <button
+              type="button"
+              data-theme-choice="light"
+              aria-pressed="false"
+              class="theme-choice-btn min-h-[44px] px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true"><use href="#icon-sun"/></svg>
+              <span>Light</span>
+            </button>
+            <button
+              type="button"
+              data-theme-choice="dark"
+              aria-pressed="false"
+              class="theme-choice-btn min-h-[44px] px-3 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true"><use href="#icon-moon"/></svg>
+              <span>Dark</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-zinc-600">Large Text Display</p>
+          <p class="text-xs text-zinc-700">Increase UI font scale across ledgers, cards, and buttons for easier reading.</p>
+          <button
+            type="button"
+            id="large-text-toggle-btn"
+            aria-pressed="false"
+            class="min-h-[44px] px-4 py-2 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-zinc-900 text-xs font-bold"
+          >
+            Large Text: Off
           </button>
         </div>
       </div>

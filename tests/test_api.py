@@ -1210,6 +1210,24 @@ def test_skeletons_undo_toast_and_empty_state_illustration(client: TestClient) -
     assert 'id="pin-error-text" role="alert"' in html
 
 
+def test_dark_mode_meta_css_tokens_and_large_text_toggle(client: TestClient) -> None:
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+    assert '<meta name="color-scheme" content="light dark">' in html
+    assert 'id="theme-toggle-group"' in html
+    assert 'data-theme-choice="dark"' in html
+    assert 'id="large-text-toggle-btn"' in html
+    assert "zabaani_theme" in html and "zabaani_large_text" in html
+    assert "prefers-color-scheme: dark" in css
+    assert "light-dark(" in css
+    assert "html.text-large" in css
+    assert "font-size: 112.5%;" in css
+    assert "applyThemePreference" in js
+    assert "applyLargeTextPreference" in js
+    assert ".innerHTML" not in js
+
+
 
 
 
