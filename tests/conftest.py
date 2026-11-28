@@ -16,6 +16,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
     """Yield a FastAPI TestClient backed by a fresh temp SQLite DB with no API key."""
     db_file = tmp_path / "test_zabaani.db"
     monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("ZABAANI_DISABLE_DOTENV", "1")
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
     with TestClient(app) as test_client:

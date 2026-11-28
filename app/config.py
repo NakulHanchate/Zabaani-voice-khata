@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 # Load .env if present; silently does nothing when missing (keyless startup).
 load_dotenv(override=False)
+
+_BASE_DIR = Path(__file__).resolve().parent.parent
 
 _PLACEHOLDER_KEYS = {
     "your_gemini_api_key_here",
@@ -28,8 +30,18 @@ MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB inline audio cap
 
 
 def get_gemini_api_key() -> str:
-    """Return the configured Gemini API key string (stripped)."""
-    return os.getenv("GEMINI_API_KEY", "").strip()
+    """Return the configured Gemini API key string (stripped), checking live .env updates."""
+    env_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if is_valid_api_key(env_key):
+        return env_key
+
+    if os.getenv("ZABAANI_DISABLE_DOTENV") != "1":
+        dotenv_path = _BASE_DIR / ".env"
+        if dotenv_path.is_file():
+            file_key = (dotenv_values(dotenv_path).get("GEMINI_API_KEY") or "").strip()
+            if file_key:
+                return file_key
+    return env_key
 
 
 def is_valid_api_key(api_key: str | None) -> bool:
