@@ -64,6 +64,7 @@ const els = {
   apiStatusPill: document.getElementById('api-status-pill'),
   apiStatusIcon: document.getElementById('api-status-icon'),
   apiStatusText: document.getElementById('api-status-text'),
+  offlineStatusBadge: document.getElementById('offline-status-badge'),
   demoModeBanner: document.getElementById('demo-mode-banner'),
   keyWarningBanner: document.getElementById('key-warning-banner'),
   openKeyDialogBtn: document.getElementById('open-key-dialog-btn'),
@@ -544,21 +545,174 @@ async function fetchJson(url, options = {}, timeoutMs = 10_000) {
   return data;
 }
 
+const VOICE_QUEUE_DB = 'zabaani_offline_db';
+const VOICE_QUEUE_STORE = 'voice_queue';
+
+function openVoiceQueueDb() {
+  return new Promise((resolve, reject) => {
+    try {
+      if (!('indexedDB' in window)) {
+        reject(new Error('IndexedDB unavailable'));
+        return;
+      }
+      const req = window.indexedDB.open(VOICE_QUEUE_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(VOICE_QUEUE_STORE)) {
+          db.createObjectStore(VOICE_QUEUE_STORE, { keyPath: 'id', autoIncrement: true });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function enqueueOfflineVoiceBlob(blob, mimeType) {
+  try {
+    const db = await openVoiceQueueDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(VOICE_QUEUE_STORE, 'readwrite');
+      tx.objectStore(VOICE_QUEUE_STORE).add({
+        blob,
+        mimeType: mimeType || 'audio/webm',
+        createdAt: Date.now(),
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Queue write failed'));
+    });
+    db.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function listQueuedVoiceBlobs() {
+  try {
+    const db = await openVoiceQueueDb();
+    const items = await new Promise((resolve, reject) => {
+      const tx = db.transaction(VOICE_QUEUE_STORE, 'readonly');
+      const req = tx.objectStore(VOICE_QUEUE_STORE).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error || new Error('Queue read failed'));
+    });
+    db.close();
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+async function deleteQueuedVoiceBlob(id) {
+  try {
+    const db = await openVoiceQueueDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(VOICE_QUEUE_STORE, 'readwrite');
+      tx.objectStore(VOICE_QUEUE_STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Queue delete failed'));
+    });
+    db.close();
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+async function updateOfflineBadgeUI() {
+  if (!els.offlineStatusBadge) return;
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  let queuedCount = 0;
+  try {
+    const queued = await listQueuedVoiceBlobs();
+    queuedCount = queued.length;
+  } catch {
+    queuedCount = 0;
+  }
+
+  if (!isOffline && queuedCount === 0) {
+    els.offlineStatusBadge.hidden = true;
+    return;
+  }
+  els.offlineStatusBadge.hidden = false;
+  if (isOffline && queuedCount > 0) {
+    els.offlineStatusBadge.textContent = `Offline · ${queuedCount} queued`;
+  } else if (isOffline) {
+    els.offlineStatusBadge.textContent = 'Offline';
+  } else {
+    els.offlineStatusBadge.textContent = `Syncing ${queuedCount}...`;
+  }
+}
+
+async function postVoiceFormData(blob, mimeType) {
+  const safeMime = mimeType || 'audio/webm';
+  const ext = safeMime.includes('mp4') ? 'm4a' : safeMime.includes('ogg') ? 'ogg' : 'webm';
+  const formData = new FormData();
+  formData.append('audio', blob, `voice-note.${ext}`);
+  formData.append('mime_type', safeMime);
+  return fetchJson('/api/voice', { method: 'POST', body: formData }, 35_000);
+}
+
+async function flushOfflineVoiceQueue() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    await updateOfflineBadgeUI();
+    return;
+  }
+  const queued = await listQueuedVoiceBlobs();
+  if (queued.length === 0) {
+    await updateOfflineBadgeUI();
+    return;
+  }
+  for (const item of queued) {
+    try {
+      const payload = await postVoiceFormData(item.blob, item.mimeType);
+      await deleteQueuedVoiceBlob(item.id);
+      await handleVoiceResponse(payload);
+    } catch {
+      break;
+    }
+  }
+  await updateOfflineBadgeUI();
+}
+
+async function registerPwaServiceWorker() {
+  try {
+    if ('serviceWorker' in navigator) {
+      await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    }
+  } catch {
+    // Ignore SW registration restriction in test/private contexts
+  }
+}
+
 async function submitAudioBlob(blob, mimeType) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const saved = await enqueueOfflineVoiceBlob(blob, mimeType);
+    await updateOfflineBadgeUI();
+    if (saved) {
+      announce('You are offline. Voice note queued and will upload automatically when back online.');
+      showFeedback('Offline: voice note queued and will sync automatically when online.');
+    } else {
+      showFeedback('Offline and unable to queue audio in browser storage.');
+    }
+    return;
+  }
+
   setProcessingUI(true);
   try {
-    const ext = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
-    const formData = new FormData();
-    formData.append('audio', blob, `voice-note.${ext}`);
-    formData.append('mime_type', mimeType);
-
-    const payload = await fetchJson(
-      '/api/voice',
-      { method: 'POST', body: formData },
-      35_000,
-    );
+    const payload = await postVoiceFormData(blob, mimeType);
     await handleVoiceResponse(payload);
   } catch (err) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const saved = await enqueueOfflineVoiceBlob(blob, mimeType);
+      await updateOfflineBadgeUI();
+      if (saved) {
+        showFeedback('Connection lost: voice note saved offline and will replay when back online.');
+        return;
+      }
+    }
     showFeedback(err.message || 'Voice upload failed. Please try again.');
   } finally {
     setProcessingUI(false);
@@ -1471,10 +1625,13 @@ function applyHashRoute(announceChange = false) {
 }
 
 async function initApp() {
+  void registerPwaServiceWorker();
+  await updateOfflineBadgeUI();
   await refreshApiStatus();
   applyHashRoute(false);
   if (!state.pinRequired || state.pinAuthenticated) {
     await Promise.all([loadLedger(''), loadRecovery()]);
+    void flushOfflineVoiceQueue();
   }
 }
 
@@ -1726,6 +1883,14 @@ if (els.mobileCenterMicBtn) {
   });
 }
 window.addEventListener('hashchange', () => applyHashRoute(true));
+window.addEventListener('offline', () => {
+  void updateOfflineBadgeUI();
+  announce('You are offline. Showing cached khata data.');
+});
+window.addEventListener('online', () => {
+  void updateOfflineBadgeUI();
+  void flushOfflineVoiceQueue();
+});
 
 els.replayReplyBtn.addEventListener('click', () => {
   if (!state.lastReplyText) return;

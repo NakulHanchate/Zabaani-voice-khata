@@ -901,6 +901,36 @@ def test_voice_credit_fills_remembered_item_price_and_allows_edit(
     assert "remembered" in client.get("/static/app.js").text
 
 
+def test_pwa_manifest_service_worker_icons_and_offline_queue(client: TestClient) -> None:
+    manifest_res = client.get("/manifest.webmanifest")
+    assert manifest_res.status_code == 200
+    manifest = manifest_res.json()
+    assert manifest["start_url"] == "/"
+    assert manifest["display"] == "standalone"
+    sizes = {icon["sizes"]: icon["src"] for icon in manifest["icons"]}
+    assert "192x192" in sizes and "512x512" in sizes
+
+    for src in sizes.values():
+        icon_res = client.get(src)
+        assert icon_res.status_code == 200
+        assert icon_res.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+    sw_res = client.get("/sw.js")
+    assert sw_res.status_code == 200
+    assert sw_res.headers.get("service-worker-allowed") == "/"
+    assert "/api/ledger" in sw_res.text
+    assert "/static/tailwind.css" in sw_res.text
+
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    assert 'href="/manifest.webmanifest"' in html
+    assert 'id="offline-status-badge"' in html
+    assert "serviceWorker.register('/sw.js'" in js
+    assert "zabaani_offline_db" in js
+    assert "window.addEventListener('online'" in js
+
+
+
 
 
 

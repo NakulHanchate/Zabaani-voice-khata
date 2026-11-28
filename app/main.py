@@ -581,6 +581,25 @@ async def serve_browser_icon() -> Response:
     return Response(content=_FAVICON_SVG, media_type="image/svg+xml")
 
 
+@app.get("/manifest.webmanifest", include_in_schema=False)
+async def serve_manifest() -> FileResponse:
+    """Serve the Web App Manifest cleanly from root scope."""
+    return FileResponse(
+        STATIC_DIR / "manifest.webmanifest",
+        media_type="application/manifest+json",
+    )
+
+
+@app.get("/sw.js", include_in_schema=False)
+async def serve_service_worker() -> FileResponse:
+    """Serve the PWA Service Worker at root scope."""
+    return FileResponse(
+        STATIC_DIR / "sw.js",
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
+
+
 @app.get("/health")
 async def health_check(
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
