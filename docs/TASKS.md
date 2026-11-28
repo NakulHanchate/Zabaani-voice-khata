@@ -17,7 +17,7 @@
 | 13 | Task 10: Ask your ledger (natural-language queries) | P1 | B Features | done | Depends on 2,5; added 4 allow-listed read-only query functions (`top_debtors`, `customer_balance`, `total_credit`, `overdue_customers` — zero SQL generation), Gemini function calling dispatcher rejecting unknown tools, `POST /api/ask` (JSON + voice upload), UI Ask panel, and mocked tests. |
 | 14 | Task 12: Item price memory | P1 | B Features | done | Depends on 5; added `item_prices` table + `price_source` column (`schema_version=3` with v2 backfill), quantity parser scaling `kg`/`g`/`liter`/`ml`/exact unparseable fallback, `price=0` fill tagging `'remembered'` in UI & API + inline editability, and unit/API tests. |
 | 15 | Task 13: Offline-first PWA | P1 | B Features | done | Depends on 6; added `static/manifest.webmanifest` + 192/512 PNG icons, root-scoped `/sw.js` caching app shell & last `GET /api/ledger`, IndexedDB offline audio queue with `'online'` replay inside `try/catch`, Offline badge, and PWA tests. |
-| 16 | Task 14: More languages (ta, te, mr, bn) | P1 | B Features | pending | |
+| 16 | Task 14: More languages (ta, te, mr, bn) | P1 | B Features | done | Extended `VoiceExtraction` Literals & system prompt for `ta`/`ta-IN`, `te`/`te-IN`, `mr`/`mr-IN`, `bn`/`bn-IN`, added balance/note/summary reply templates without altering existing languages, updated header & JS language badges, and added tests. |
 | 17 | Task 15: Per-customer credit limits | P1 | B Features | pending | Depends on 5 |
 | 18 | Task 16: Voice correction of the last entry | P1 | B Features | pending | |
 | 19 | Task 20: Weekly spoken summary | P2 | B Features | pending | Depends on 5 (needed by Task 22) |

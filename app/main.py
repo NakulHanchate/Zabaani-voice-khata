@@ -177,42 +177,86 @@ if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+_BALANCE_TEMPLATES = {
+    "en": (
+        "{name}'s total pending balance is {bal}.",
+        "{name}'s account is clear with ₹0 balance.",
+        "{name} has an advance credit of {bal}.",
+    ),
+    "kn": (
+        "{name} avara ottu baki {bal} ide.",
+        "{name} avara hisab clear aagide, baki ₹0 ide.",
+        "{name} avara advance jama {bal} ide.",
+    ),
+    "ta": (
+        "{name} avargalukku motha baki {bal} ullathu.",
+        "{name} kanakku clear aagivittathu, baki ₹0.",
+        "{name} advance varavu {bal} ullathu.",
+    ),
+    "te": (
+        "{name} gari motham baki {bal} undi.",
+        "{name} khata clear ayindi, baki ₹0.",
+        "{name} advance jama {bal} undi.",
+    ),
+    "mr": (
+        "{name} yanche ekun baki {bal} aahe.",
+        "{name} yanche khate clear aahe, baki ₹0.",
+        "{name} yancha advance jama {bal} aahe.",
+    ),
+    "bn": (
+        "{name}-er mot baki {bal} ache.",
+        "{name}-er hisab clear, baki ₹0.",
+        "{name}-er advance joma {bal} ache.",
+    ),
+    "default": (
+        "{name} ka kul baaki {bal} hai.",
+        "{name} ka hisaab clear hai, baaki ₹0 hai.",
+        "{name} ka {bal} advance jama hai.",
+    ),
+}
+
+_BALANCE_SUFFIX_TEMPLATES = {
+    "en": ("Updated balance: {bal}.", "Advance balance: {bal}."),
+    "kn": ("Hosa baki: {bal}.", "Advance jama: {bal}."),
+    "ta": ("Pudhiya baki: {bal}.", "Advance varavu: {bal}."),
+    "te": ("Kotha baki: {bal}.", "Advance jama: {bal}."),
+    "mr": ("Navin baki: {bal}.", "Advance jama: {bal}."),
+    "bn": ("Notun baki: {bal}.", "Advance joma: {bal}."),
+    "default": ("Naya baaki: {bal}.", "Advance jama: {bal}."),
+}
+
+_DAILY_SUMMARY_TEMPLATES = {
+    "en": "Today's summary: {credit} credit given, {paid} payments received. Total pending receivables: {rec}.",
+    "kn": "Ivattina hisab: {credit} udri, {paid} jama aagide. Ottu baki: {rec} ide.",
+    "ta": "Indraiya kanakku: {credit} kadan, {paid} varavu. Motha baki {rec}.",
+    "te": "Eeroju hisab: {credit} udhaar, {paid} jama. Motham baki {rec}.",
+    "mr": "Aajcha hisheb: {credit} udhaar, {paid} jama. Ekun baki {rec}.",
+    "bn": "Ajker hisab: {credit} baki, {paid} joma. Mot baki {rec}.",
+    "default": "Aaj ka hisaab: {credit} udhaar likha gaya aur {paid} jama hua. Kul baaki udhaar {rec} hai.",
+}
+
+
 def _format_balance_reply(customer_name: str, balance: float, detected_language: str) -> str:
     """Build a natural spoken confirmation containing the exact SQLite balance."""
     bal_str = format_inr(abs(balance))
-    if detected_language == "en":
-        if balance > 0:
-            return f"{customer_name}'s total pending balance is {bal_str}."
-        if balance == 0:
-            return f"{customer_name}'s account is clear with ₹0 balance."
-        return f"{customer_name} has an advance credit of {bal_str}."
-
-    if detected_language == "kn":
-        if balance > 0:
-            return f"{customer_name} avara ottu baki {bal_str} ide."
-        if balance == 0:
-            return f"{customer_name} avara hisab clear aagide, baki ₹0 ide."
-        return f"{customer_name} avara advance jama {bal_str} ide."
-
-    # Hindi / Hinglish default
+    pos_tpl, zero_tpl, adv_tpl = _BALANCE_TEMPLATES.get(
+        detected_language, _BALANCE_TEMPLATES["default"]
+    )
     if balance > 0:
-        return f"{customer_name} ka kul baaki {bal_str} hai."
+        return pos_tpl.format(name=customer_name, bal=bal_str)
     if balance == 0:
-        return f"{customer_name} ka hisaab clear hai, baaki ₹0 hai."
-    return f"{customer_name} ka {bal_str} advance jama hai."
+        return zero_tpl.format(name=customer_name, bal=bal_str)
+    return adv_tpl.format(name=customer_name, bal=bal_str)
 
 
 def _append_balance_note(base_reply: str, balance: float, detected_language: str) -> str:
     """Append the exact updated SQLite balance to credit/payment confirmations."""
     clean_base = base_reply.strip()
     bal_str = format_inr(abs(balance))
-    if detected_language == "en":
-        suffix = f"Updated balance: {bal_str}." if balance >= 0 else f"Advance balance: {bal_str}."
-    elif detected_language == "kn":
-        suffix = f"Hosa baki: {bal_str}." if balance >= 0 else f"Advance jama: {bal_str}."
-    else:
-        suffix = f"Naya baaki: {bal_str}." if balance >= 0 else f"Advance jama: {bal_str}."
-
+    bal_tpl, adv_tpl = _BALANCE_SUFFIX_TEMPLATES.get(
+        detected_language, _BALANCE_SUFFIX_TEMPLATES["default"]
+    )
+    suffix = (bal_tpl if balance >= 0 else adv_tpl).format(bal=bal_str)
     if not clean_base:
         return suffix
     return f"{clean_base} {suffix}"
@@ -235,21 +279,10 @@ def _format_daily_summary_reply(summary: DailySummaryOut, detected_language: str
     credit_str = format_inr(summary.total_credit_today)
     paid_str = format_inr(summary.total_paid_today)
     rec_str = format_inr(summary.total_receivable)
-
-    if detected_language == "en":
-        return (
-            f"Today's summary: {credit_str} credit given, {paid_str} payments received. "
-            f"Total pending receivables: {rec_str}."
-        )
-    if detected_language == "kn":
-        return (
-            f"Ivattina hisab: {credit_str} udri, {paid_str} jama aagide. "
-            f"Ottu baki: {rec_str} ide."
-        )
-    return (
-        f"Aaj ka hisaab: {credit_str} udhaar likha gaya aur {paid_str} jama hua. "
-        f"Kul baaki udhaar {rec_str} hai."
+    tpl = _DAILY_SUMMARY_TEMPLATES.get(
+        detected_language, _DAILY_SUMMARY_TEMPLATES["default"]
     )
+    return tpl.format(credit=credit_str, paid=paid_str, rec=rec_str)
 
 
 def _clarify_unknown_customer(

@@ -930,6 +930,46 @@ def test_pwa_manifest_service_worker_icons_and_offline_queue(client: TestClient)
     assert "window.addEventListener('online'" in js
 
 
+def test_more_languages_tamil_telugu_marathi_bengali(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = [
+        ("ta", "ta-IN", "check_balance", "Priya", "425"),
+        ("te", "te-IN", "add_credit", "Ramesh", "480"),
+        ("mr", "mr-IN", "daily_summary", "", "1,085"),
+        ("bn", "bn-IN", "record_payment", "Suresh", "80"),
+    ]
+    for lang, locale, intent, cust, expected_substr in cases:
+        def fake_lang(phrase: str, _l=lang, _loc=locale, _int=intent, _c=cust) -> VoiceExtraction:
+            return VoiceExtraction(
+                transcript=phrase,
+                detected_language=_l,
+                tts_locale=_loc,
+                intent=_int,
+                customer_name=_c,
+                items=[ExtractedItem(name="Item", quantity="1", price=100.0)] if _int == "add_credit" else [],
+                total_amount=100.0 if _int in {"add_credit", "record_payment"} else 0.0,
+                spoken_reply=f"Sample reply in {_l}.",
+            )
+
+        monkeypatch.setattr(main_module, "extract_from_text", fake_lang)
+        res = client.post(
+            "/api/voice/text",
+            headers={"X-Gemini-Api-Key": "AIzaLangTestKey12345"},
+            json={"text": f"test phrase {lang}"},
+        ).json()
+        assert res["ok"] is True
+        assert res["detected_language"] == lang
+        assert res["tts_locale"] == locale
+        assert expected_substr in res["spoken_reply"]
+
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    for label in ("தமிழ்", "తెలుగు", "मराठी", "বাংলা"):
+        assert label in html and label in js
+
+
+
 
 
 

@@ -803,6 +803,17 @@ async function handleVoiceResponse(payload) {
   ]);
 }
 
+const LANGUAGE_LABELS = {
+  hi: 'Hindi',
+  hinglish: 'Hinglish',
+  kn: 'Kannada (ಕನ್ನಡ)',
+  en: 'English',
+  ta: 'Tamil (தமிழ்)',
+  te: 'Telugu (తెలుగు)',
+  mr: 'Marathi (मराठी)',
+  bn: 'Bengali (বাংলা)',
+};
+
 function renderResultCard(payload) {
   state.lastResultPayload = payload;
   els.resultSection.hidden = false;
@@ -845,7 +856,8 @@ function renderResultCard(payload) {
 
   els.resultIntentBadge.textContent = badgeMeta.label;
   els.resultIntentBadge.className = `inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold border ${badgeMeta.classes}`;
-  els.resultLangBadge.textContent = payload.detected_language ? `Detected: ${payload.detected_language.toUpperCase()}` : '';
+  const langName = LANGUAGE_LABELS[payload.detected_language] || (payload.detected_language || '').toUpperCase();
+  els.resultLangBadge.textContent = langName ? `Detected: ${langName}` : '';
   els.resultHeading.textContent =
     payload.intent === 'daily_summary'
       ? "Today's Shop Hisaab"

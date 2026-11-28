@@ -24,13 +24,13 @@ class VoiceExtraction(BaseModel):
 
     transcript: str = Field(
         default="",
-        description="Accurate verbatim transcript preserving Hindi, Hinglish, Kannada, or English.",
+        description="Accurate verbatim transcript preserving Hindi, Hinglish, Kannada, Tamil, Telugu, Marathi, Bengali, or English.",
     )
-    detected_language: Literal["hi", "hinglish", "kn", "en"] = Field(
+    detected_language: Literal["hi", "hinglish", "kn", "en", "ta", "te", "mr", "bn"] = Field(
         default="hinglish",
         description="Primary language or code-mix spoken.",
     )
-    tts_locale: Literal["hi-IN", "kn-IN", "en-IN"] = Field(
+    tts_locale: Literal["hi-IN", "kn-IN", "en-IN", "ta-IN", "te-IN", "mr-IN", "bn-IN"] = Field(
         default="hi-IN",
         description="Best BCP-47 locale for browser speechSynthesis confirmation.",
     )
