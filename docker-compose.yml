@@ -13,6 +13,11 @@ services:
       - PORT=8000
       - SHOP_UPI_ID=${SHOP_UPI_ID:-zabaani.shop@upi}
       - SHOP_NAME=${SHOP_NAME:-Sharma Kirana Store}
+      - SHOP_PIN=${SHOP_PIN:-}
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - DEFAULT_CREDIT_LIMIT=${DEFAULT_CREDIT_LIMIT:-}
+      - DEMO_MODE=${DEMO_MODE:-0}
+      - HANDSFREE=${HANDSFREE:-0}
     volumes:
       - zabaani_data:/app/data
     restart: unless-stopped
