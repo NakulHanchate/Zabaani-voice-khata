@@ -659,6 +659,21 @@ def test_demo_mode_offline_fixtures_never_calls_gemini(
     assert "Demo mode" in client.get("/static/app.js").text
 
 
+def test_compiled_tailwind_replaces_cdn_offline(client: TestClient) -> None:
+    html = client.get("/").text
+    assert "cdn.tailwindcss.com" not in html
+    assert '/static/tailwind.css' in html
+    assert '/static/styles.css' in html
+
+    tw_res = client.get("/static/tailwind.css")
+    assert tw_res.status_code == 200
+    css_body = tw_res.text
+    # Ensure utility classes from index.html, app.js, and qr.js were compiled cleanly
+    for snippet in (".w-56", ".bg-indigo-50", ".min-h-\\[44px\\]", ".rounded-3xl"):
+        assert snippet in css_body
+
+
+
 
 
 
