@@ -27,6 +27,7 @@ _PLACEHOLDER_KEYS = {
 }
 
 MAX_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB inline audio cap
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB photo import upload cap
 
 
 def get_gemini_api_key() -> str:

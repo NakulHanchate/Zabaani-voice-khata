@@ -718,6 +718,87 @@ def test_shop_pin_optional_auth_cookie_and_rate_limit(
     assert 'id="pin-lock-section"' in client.get("/").text
 
 
+def test_photo_to_khata_import_preview_and_commit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.models import ImportExtraction, ImportedCustomer, ImportedEntry
+
+    # 1. Keyless mode returns key_not_set cleanly
+    keyless = client.post(
+        "/api/import/photo",
+        files={"photo": ("page.jpg", b"\xff\xd8\xff\xe0fake-jpeg", "image/jpeg")},
+    )
+    assert keyless.status_code == 200
+    assert keyless.json()["status"] == "key_not_set"
+    assert keyless.json()["ok"] is False
+
+    # 2. Mocked Gemini photo preview extracts rows WITHOUT writing to DB yet
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaMockedVisionKey12345")
+
+    def fake_photo_extract(
+        image_bytes: bytes, mime_type: str | None = None, api_key_override: str | None = None
+    ) -> ImportExtraction:
+        assert mime_type == "image/png"
+        assert image_bytes.startswith(b"\x89PNG")
+        return ImportExtraction(
+            customers=[
+                ImportedCustomer(
+                    name="Geeta",
+                    balance=320.0,
+                    entries=[ImportedEntry(description="Notebook carry forward", amount=320.0)],
+                ),
+                ImportedCustomer(name="Manoj", balance=150.0, entries=[]),
+            ],
+            notes="2 customers scanned clearly.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_import_from_photo", fake_photo_extract)
+
+    # Non-image file rejected cleanly
+    bad_mime = client.post(
+        "/api/import/photo",
+        files={"photo": ("notes.txt", b"hello", "text/plain")},
+    ).json()
+    assert bad_mime["ok"] is False and bad_mime["status"] == "error"
+
+    preview_res = client.post(
+        "/api/import/photo",
+        files={"photo": ("khata.png", b"\x89PNG\r\n\x1a\nmock", "image/png")},
+    ).json()
+    assert preview_res["ok"] is True
+    assert preview_res["status"] == "preview"
+    assert [c["name"] for c in preview_res["customers"]] == ["Geeta", "Manoj"]
+
+    # Nothing persisted before explicit commit!
+    assert client.get("/api/ledger").json()["customer_count"] == 3
+    assert client.get("/api/ledger").json()["total_receivable"] == 985.0
+
+    # 3. User edits preview (e.g., changes Manoj 150 -> 175) and confirms commit
+    edited_rows = [
+        preview_res["customers"][0],
+        {"name": "Manoj", "balance": 175.0, "entries": []},
+    ]
+    commit_res = client.post("/api/import/commit", json={"customers": edited_rows})
+    assert commit_res.status_code == 200
+    commit_body = commit_res.json()
+    assert commit_body["ok"] is True
+    assert commit_body["imported_count"] == 2
+    assert commit_body["total_receivable"] == 985.0 + 320.0 + 175.0
+
+    ledger_after = client.get("/api/ledger").json()
+    assert ledger_after["customer_count"] == 5
+    by_name = {c["name"]: c["balance"] for c in ledger_after["customers"]}
+    assert by_name["Geeta"] == 320.0
+    assert by_name["Manoj"] == 175.0
+
+    # UI upload & editable preview elements present without innerHTML
+    html = client.get("/").text
+    assert 'id="photo-import-details"' in html
+    assert 'id="photo-import-preview"' in html
+    assert 'id="confirm-photo-import-btn"' in html
+
+
+
 
 def test_compiled_tailwind_replaces_cdn_offline(client: TestClient) -> None:
     html = client.get("/").text

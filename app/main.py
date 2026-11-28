@@ -19,6 +19,7 @@ from google.genai import errors as genai_errors
 
 from app.config import (
     MAX_AUDIO_BYTES,
+    MAX_IMAGE_BYTES,
     get_gemini_model,
     get_session_secret,
     get_shop_name,
@@ -46,10 +47,17 @@ from app.db import (
     rupees_to_paise,
     update_transaction_amount,
 )
-from app.gemini_service import extract_from_audio, extract_from_text
+from app.gemini_service import (
+    extract_from_audio,
+    extract_from_text,
+    extract_import_from_photo,
+)
 from app.models import (
     CustomerLedgerOut,
     DailySummaryOut,
+    ExtractedItem,
+    ImportCommitRequest,
+    ImportPhotoResponse,
     LedgerSummaryOut,
     PinAuthRequest,
     RecoveryOut,
@@ -916,3 +924,171 @@ async def process_voice_phrase(
         api_key_configured=key_ready,
         demo_mode=demo,
     )
+
+
+@app.post("/api/import/photo", response_model=ImportPhotoResponse)
+async def preview_photo_import(
+    photo: UploadFile = File(...),
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
+) -> ImportPhotoResponse:
+    """Scan a handwritten khata photo with Gemini Vision and return an editable preview without writing to DB."""
+    key_ready = is_api_key_configured(x_gemini_api_key)
+    demo = is_demo_mode()
+    if not key_ready and not demo:
+        return ImportPhotoResponse(
+            ok=False,
+            status="key_not_set",
+            message="key not set",
+            api_key_configured=False,
+            demo_mode=False,
+        )
+
+    effective_mime = (photo.content_type or "image/jpeg").split(";")[0].strip().lower()
+    if effective_mime and not effective_mime.startswith("image/"):
+        return ImportPhotoResponse(
+            ok=False,
+            status="error",
+            message="Please upload a valid image file (JPEG, PNG, or WebP).",
+            api_key_configured=key_ready,
+            demo_mode=demo,
+        )
+
+    image_bytes = await photo.read(MAX_IMAGE_BYTES + 1)
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        return ImportPhotoResponse(
+            ok=False,
+            status="error",
+            message="Photo is too large (max 10 MB).",
+            api_key_configured=key_ready,
+            demo_mode=demo,
+        )
+    if not image_bytes:
+        return ImportPhotoResponse(
+            ok=False,
+            status="error",
+            message="Uploaded image is empty.",
+            api_key_configured=key_ready,
+            demo_mode=demo,
+        )
+
+    try:
+        extraction = await _call_blocking_extractor(
+            extract_import_from_photo,
+            image_bytes,
+            mime_type=effective_mime or "image/jpeg",
+            api_key_override=x_gemini_api_key,
+        )
+    except RuntimeError as exc:
+        if "key not set" in str(exc).lower():
+            return ImportPhotoResponse(
+                ok=False,
+                status="key_not_set",
+                message="key not set",
+                api_key_configured=False,
+                demo_mode=demo,
+            )
+        logger.exception("Photo import runtime failure")
+        return ImportPhotoResponse(
+            ok=False,
+            status="error",
+            message="Could not scan khata photo right now.",
+            api_key_configured=key_ready,
+            demo_mode=demo,
+        )
+    except genai_errors.APIError as exc:
+        logger.warning("Gemini APIError during photo import: code=%s status=%s", exc.code, exc.status)
+        return ImportPhotoResponse(
+            ok=False,
+            status="error",
+            message=_classify_gemini_error(exc),
+            api_key_configured=key_ready,
+            demo_mode=demo,
+        )
+    except Exception:
+        logger.exception("Gemini photo import failed")
+        return ImportPhotoResponse(
+            ok=False,
+            status="error",
+            message="Could not extract entries from this photo. Try a clearer, well-lit shot.",
+            api_key_configured=key_ready,
+            demo_mode=demo,
+        )
+
+    cleaned_customers = [
+        c for c in extraction.customers if clean_display_name(c.name) and (c.balance > 0 or c.entries)
+    ]
+    return ImportPhotoResponse(
+        ok=True,
+        status="preview",
+        message=f"Found {len(cleaned_customers)} customer rows ready for review.",
+        api_key_configured=key_ready,
+        demo_mode=demo,
+        customers=cleaned_customers,
+        notes=extraction.notes,
+    )
+
+
+@app.post("/api/import/commit")
+async def commit_photo_import(payload: ImportCommitRequest) -> dict[str, object]:
+    """Persist user-confirmed photo import rows into SQLite."""
+    imported_customers: list[CustomerLedgerOut] = []
+    seen_ids: set[int] = set()
+    latest_total_receivable = get_total_receivable()
+
+    for row in payload.customers:
+        name = clean_display_name(row.name)
+        if not name:
+            continue
+
+        # Record credits before payments for deterministic FIFO order
+        credits = [e for e in row.entries if e.entry_type == "credit" and e.amount > 0]
+        payments = [e for e in row.entries if e.entry_type == "payment" and e.amount > 0]
+
+        last_customer: CustomerLedgerOut | None = None
+        if credits or payments:
+            if not credits and row.balance > 0:
+                last_customer, _, latest_total_receivable = record_credit_entry(
+                    customer_name=name,
+                    items=[ExtractedItem(name="Opening Balance (Photo Import)", quantity="1", price=row.balance)],
+                    total_amount=row.balance,
+                    transcript="Photo khata import",
+                    language="en",
+                    spoken_reply=f"Imported balance for {name}.",
+                )
+            for entry in credits:
+                last_customer, _, latest_total_receivable = record_credit_entry(
+                    customer_name=name,
+                    items=[ExtractedItem(name=entry.description or "Photo Import Item", quantity="1", price=entry.amount)],
+                    total_amount=entry.amount,
+                    transcript="Photo khata import",
+                    language="en",
+                    spoken_reply=f"Imported entry for {name}.",
+                )
+            for entry in payments:
+                last_customer, _, latest_total_receivable = record_payment_entry(
+                    customer_name=name,
+                    amount=entry.amount,
+                    transcript="Photo khata import",
+                    language="en",
+                    spoken_reply=f"Imported payment for {name}.",
+                )
+        elif row.balance > 0:
+            last_customer, _, latest_total_receivable = record_credit_entry(
+                customer_name=name,
+                items=[ExtractedItem(name="Opening Balance (Photo Import)", quantity="1", price=row.balance)],
+                total_amount=row.balance,
+                transcript="Photo khata import",
+                language="en",
+                spoken_reply=f"Imported balance for {name}.",
+            )
+
+        if last_customer is not None and last_customer.id not in seen_ids:
+            seen_ids.add(last_customer.id)
+            imported_customers.append(last_customer)
+
+    return {
+        "ok": True,
+        "imported_count": len(imported_customers),
+        "customers": imported_customers,
+        "total_receivable": latest_total_receivable,
+    }

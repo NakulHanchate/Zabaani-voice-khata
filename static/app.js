@@ -56,6 +56,7 @@ const state = {
   lastRecoveryPayload: null,
   remindedIds: new Set(),
   currentRoute: 'home',
+  photoImportRows: [],
 };
 
 const els = {
@@ -151,6 +152,14 @@ const els = {
   remindAllBtn: document.getElementById('remind-all-btn'),
   recoveryList: document.getElementById('recovery-list'),
   recoveryEmpty: document.getElementById('recovery-empty'),
+  photoImportForm: document.getElementById('photo-import-form'),
+  photoImportInput: document.getElementById('photo-import-input'),
+  scanPhotoBtn: document.getElementById('scan-photo-btn'),
+  photoImportPreview: document.getElementById('photo-import-preview'),
+  photoImportNote: document.getElementById('photo-import-note'),
+  photoImportTbody: document.getElementById('photo-import-tbody'),
+  cancelPhotoImportBtn: document.getElementById('cancel-photo-import-btn'),
+  confirmPhotoImportBtn: document.getElementById('confirm-photo-import-btn'),
   toggleAllBtn: document.getElementById('toggle-all-btn'),
   ledgerSearchForm: document.getElementById('ledger-search-form'),
   customerSearchInput: document.getElementById('customer-search'),
@@ -1128,6 +1137,67 @@ async function loadRecovery() {
   }
 }
 
+function renderPhotoImportPreview() {
+  if (!els.photoImportPreview || !els.photoImportTbody) return;
+  const rows = state.photoImportRows || [];
+  if (rows.length === 0) {
+    els.photoImportTbody.replaceChildren();
+    els.photoImportPreview.hidden = true;
+    return;
+  }
+
+  const trNodes = rows.map((row, idx) => {
+    const tr = document.createElement('tr');
+
+    const tdName = document.createElement('td');
+    tdName.className = 'p-2';
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.value = row.name || '';
+    nameInput.setAttribute('aria-label', `Customer name row ${idx + 1}`);
+    nameInput.className = 'w-full min-h-[44px] px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-bold text-zinc-900';
+    nameInput.addEventListener('input', () => {
+      state.photoImportRows[idx].name = nameInput.value;
+    });
+    tdName.appendChild(nameInput);
+
+    const tdBal = document.createElement('td');
+    tdBal.className = 'p-2';
+    const balInput = document.createElement('input');
+    balInput.type = 'number';
+    balInput.min = '0';
+    balInput.step = '0.01';
+    balInput.inputMode = 'decimal';
+    balInput.value = String(Number(row.balance) || 0);
+    balInput.setAttribute('aria-label', `Balance in INR row ${idx + 1}`);
+    balInput.className = 'w-28 min-h-[44px] px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-bold text-zinc-900 tabular-nums';
+    balInput.addEventListener('input', () => {
+      state.photoImportRows[idx].balance = Math.max(0, Number(balInput.value) || 0);
+      state.photoImportRows[idx].entries = [];
+    });
+    tdBal.appendChild(balInput);
+
+    const tdAct = document.createElement('td');
+    tdAct.className = 'p-2 text-right';
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.textContent = 'Remove';
+    removeBtn.className = 'min-h-[44px] px-3 py-1.5 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-900 text-xs font-bold';
+    removeBtn.setAttribute('aria-label', `Remove ${row.name || 'row'}`);
+    removeBtn.addEventListener('click', () => {
+      state.photoImportRows.splice(idx, 1);
+      renderPhotoImportPreview();
+    });
+    tdAct.appendChild(removeBtn);
+
+    tr.append(tdName, tdBal, tdAct);
+    return tr;
+  });
+
+  els.photoImportTbody.replaceChildren(...trNodes);
+  els.photoImportPreview.hidden = false;
+}
+
 async function undoTransaction(transactionId) {
   try {
     const res = await fetchJson(`/api/transactions/${transactionId}`, { method: 'DELETE' }, 8_000);
@@ -1736,6 +1806,77 @@ els.ledgerList.addEventListener(
   },
   { capture: true },
 );
+
+if (els.photoImportForm) {
+  els.photoImportForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const file = els.photoImportInput?.files?.[0];
+    if (!file) {
+      showFeedback('Please select or capture a khata photo first.');
+      return;
+    }
+    hideFeedback();
+    if (els.scanPhotoBtn) els.scanPhotoBtn.disabled = true;
+    try {
+      const fd = new FormData();
+      fd.append('photo', file, file.name || 'khata.jpg');
+      const res = await fetchJson('/api/import/photo', { method: 'POST', body: fd }, 35_000);
+      if (res.status === 'key_not_set') {
+        showFeedback('Gemini API key not set — add GEMINI_API_KEY to scan khata photos.');
+        return;
+      }
+      if (!res.ok) {
+        showFeedback(res.message || 'Could not scan photo.');
+        return;
+      }
+      state.photoImportRows = Array.isArray(res.customers) ? res.customers : [];
+      if (els.photoImportNote) {
+        els.photoImportNote.textContent = res.notes || `${state.photoImportRows.length} rows found. Review & edit before saving.`;
+      }
+      renderPhotoImportPreview();
+      announce(`Found ${state.photoImportRows.length} customer rows in photo preview.`);
+    } catch (err) {
+      showFeedback(err.message || 'Photo scan failed.');
+    } finally {
+      if (els.scanPhotoBtn) els.scanPhotoBtn.disabled = false;
+    }
+  });
+}
+
+if (els.cancelPhotoImportBtn) {
+  els.cancelPhotoImportBtn.addEventListener('click', () => {
+    state.photoImportRows = [];
+    if (els.photoImportInput) els.photoImportInput.value = '';
+    renderPhotoImportPreview();
+  });
+}
+
+if (els.confirmPhotoImportBtn) {
+  els.confirmPhotoImportBtn.addEventListener('click', async () => {
+    const valid = (state.photoImportRows || []).filter((r) => (r.name || '').trim() && Number(r.balance) > 0);
+    if (valid.length === 0) {
+      showFeedback('No valid customer rows with positive balance to save.');
+      return;
+    }
+    els.confirmPhotoImportBtn.disabled = true;
+    try {
+      const res = await fetchJson('/api/import/commit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customers: valid }),
+      }, 15_000);
+      state.photoImportRows = [];
+      if (els.photoImportInput) els.photoImportInput.value = '';
+      renderPhotoImportPreview();
+      announce(`Imported ${res.imported_count} customers into khata.`);
+      await Promise.all([loadLedger(state.searchQuery), loadRecovery()]);
+    } catch (err) {
+      showFeedback(err.message || 'Could not commit imported rows.');
+    } finally {
+      els.confirmPhotoImportBtn.disabled = false;
+    }
+  });
+}
 
 if (els.remindAllBtn) {
   els.remindAllBtn.addEventListener('click', () => {

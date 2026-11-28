@@ -10,7 +10,13 @@ from google import genai
 from google.genai import types
 
 from app.config import get_gemini_model, is_demo_mode, is_valid_api_key, resolve_gemini_api_key
-from app.models import ExtractedItem, VoiceExtraction
+from app.models import (
+    ExtractedItem,
+    ImportExtraction,
+    ImportedCustomer,
+    ImportedEntry,
+    VoiceExtraction,
+)
 
 _DEMO_FIXTURES_PATH = Path(__file__).resolve().parent.parent / "static" / "demo" / "fixtures.json"
 
@@ -236,3 +242,77 @@ def extract_from_text(
     if not result.transcript:
         result.transcript = phrase.strip()
     return result
+
+
+def normalize_image_mime_type(mime_type: str | None) -> str:
+    """Normalize uploaded image MIME types for Gemini Vision."""
+    if not mime_type:
+        return "image/jpeg"
+    base = mime_type.split(";")[0].strip().lower()
+    allowed = {
+        "image/jpeg": "image/jpeg",
+        "image/jpg": "image/jpeg",
+        "image/png": "image/png",
+        "image/webp": "image/webp",
+        "image/heic": "image/heic",
+        "image/heif": "image/heif",
+    }
+    return allowed.get(base, base if base.startswith("image/") else "image/jpeg")
+
+
+def extract_import_from_photo(
+    image_bytes: bytes,
+    mime_type: str | None = None,
+    api_key_override: str | None = None,
+) -> ImportExtraction:
+    """Extract customer balances and optional line items from a paper khata photo via Gemini Vision."""
+    if is_demo_mode():
+        return ImportExtraction(
+            customers=[
+                ImportedCustomer(
+                    name="Geeta",
+                    balance=320.0,
+                    entries=[ImportedEntry(description="Paper khata carried forward", amount=320.0)],
+                ),
+                ImportedCustomer(
+                    name="Manoj",
+                    balance=150.0,
+                    entries=[ImportedEntry(description="Grocery balance", amount=150.0)],
+                ),
+            ],
+            notes="Offline demo sample extracted from register preview.",
+        )
+
+    api_key = resolve_gemini_api_key(api_key_override)
+    if not is_valid_api_key(api_key):
+        raise RuntimeError("key not set")
+
+    clean_mime = normalize_image_mime_type(mime_type)
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=get_gemini_model(),
+        contents=[
+            types.Part.from_bytes(data=image_bytes, mime_type=clean_mime),
+            "Read this Indian paper khata / udhaar notebook page and extract each customer's name, net pending INR balance, and optional line entries as JSON.",
+        ],
+        config=types.GenerateContentConfig(
+            system_instruction=(
+                "You transcribe handwritten Indian paper khata ledgers (Hindi, Hinglish, Kannada, English). "
+                "Return clean capitalized customer names, numeric INR balances >= 0, and any legible line entries."
+            ),
+            response_mime_type="application/json",
+            response_schema=ImportExtraction,
+            temperature=0.1,
+        ),
+    )
+
+    parsed = getattr(response, "parsed", None)
+    if parsed is not None:
+        if isinstance(parsed, ImportExtraction):
+            return parsed
+        return ImportExtraction.model_validate(parsed)
+
+    raw_text = (getattr(response, "text", None) or "").strip()
+    if not raw_text:
+        raise ValueError("Gemini returned an empty vision response.")
+    return ImportExtraction.model_validate_json(raw_text)

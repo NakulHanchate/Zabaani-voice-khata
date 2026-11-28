@@ -168,6 +168,47 @@ class PinAuthRequest(BaseModel):
     pin: str = Field(min_length=1, max_length=64)
 
 
+class ImportedEntry(BaseModel):
+    """Optional itemized line parsed from a handwritten khata register photo."""
+
+    description: str = "Opening balance"
+    amount: float = Field(default=0.0, ge=0.0)
+    entry_type: Literal["credit", "payment"] = "credit"
+
+
+class ImportedCustomer(BaseModel):
+    """Single customer row extracted from a paper khata page."""
+
+    name: str
+    balance: float = Field(default=0.0, ge=0.0)
+    entries: list[ImportedEntry] = Field(default_factory=list)
+
+
+class ImportExtraction(BaseModel):
+    """Structured Gemini vision output for photo-to-khata import."""
+
+    customers: list[ImportedCustomer] = Field(default_factory=list)
+    notes: str = ""
+
+
+class ImportCommitRequest(BaseModel):
+    """Confirmed customer rows submitted from the editable preview table."""
+
+    customers: list[ImportedCustomer] = Field(min_length=1)
+
+
+class ImportPhotoResponse(BaseModel):
+    """Preview payload returned by POST /api/import/photo (nothing written yet)."""
+
+    ok: bool
+    status: Literal["preview", "key_not_set", "error"]
+    message: str = ""
+    api_key_configured: bool = False
+    demo_mode: bool = False
+    customers: list[ImportedCustomer] = Field(default_factory=list)
+    notes: str = ""
+
+
 class TextVoiceRequest(BaseModel):
     """Text phrase payload for testing example phrases or typed fallback."""
 
