@@ -415,7 +415,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
     samples = [
         {
             "name": "Ramesh",
-            "offset_min": -180,
+            "offset_min": -3,
             "transactions": [
                 {
                     "tx_type": "credit",
@@ -423,7 +423,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                     "transcript": "Ramesh ko 2 kilo aata 90 rupaye aur 1.5 kilo moong dal 150 rupaye udhaar likh do",
                     "language": "hinglish",
                     "spoken_reply": "Ramesh ke khaate mein ₹240 udhaar likh diya.",
-                    "offset_min": -180,
+                    "offset_min": -3,
                     "items": [
                         ("Aata", "2 kilo", 90.0),
                         ("Moong Dal", "1.5 kilo", 150.0),
@@ -435,7 +435,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                     "transcript": "Ramesh ko 2 kilo chini 96, chai patti 94 aur 3 pack biscuit 150 udhaar likh do",
                     "language": "hinglish",
                     "spoken_reply": "Ramesh ke khaate mein ₹340 aur joda gaya.",
-                    "offset_min": -60,
+                    "offset_min": -2,
                     "items": [
                         ("Chini", "2 kilo", 96.0),
                         ("Chai Patti", "250g", 94.0),
@@ -448,7 +448,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                     "transcript": "Ramesh ne 200 rupaye jama kar diye",
                     "language": "hinglish",
                     "spoken_reply": "Ramesh ke ₹200 jama darj kar liye gaye.",
-                    "offset_min": -15,
+                    "offset_min": -1,
                     "items": [],
                 },
             ],

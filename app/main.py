@@ -1677,3 +1677,14 @@ async def ask_ledger(
         spoken_reply=str(result.get("spoken_reply", "")),
         tts_locale=str(result.get("tts_locale", "hi-IN")),
     )
+
+
+if __name__ == "__main__":
+    import os
+    import uvicorn
+
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=int(os.getenv("PORT", "8000")),
+    )
