@@ -1103,9 +1103,9 @@ def test_weekly_summary_endpoint_and_voice_intent(
     res = client.get("/api/summary/week")
     assert res.status_code == 200
     data = res.json()
-    # Seeded data: Ramesh 240+140=380 credit in last 7 days; Priya (14d) & Suresh (35d) are older
-    assert data["total_credit_week"] == 380.0
-    assert data["total_paid_week"] == 0.0
+    # Seeded data: Ramesh 290+290=580 credit & 200 paid in last 7 days; Priya (14d) & Suresh (35d) are older
+    assert data["total_credit_week"] == 580.0
+    assert data["total_paid_week"] == 200.0
     assert data["total_receivable"] == 985.0
     assert len(data["daily_series"]) == 7
 
@@ -1127,8 +1127,9 @@ def test_weekly_summary_endpoint_and_voice_intent(
     ).json()
     assert voice_res["ok"] is True
     assert voice_res["intent"] == "weekly_summary"
-    assert voice_res["weekly_summary"]["total_credit_week"] == 380.0
-    assert "380" in voice_res["spoken_reply"]
+    assert voice_res["weekly_summary"]["total_credit_week"] == 580.0
+    assert "580" in voice_res["spoken_reply"]
+    assert "200" in voice_res["spoken_reply"]
     assert "985" in voice_res["spoken_reply"]
     assert 'id="weekly-summary-section"' in client.get("/").text
 
@@ -1137,6 +1138,8 @@ def test_dashboard_kpi_series_top_debtors_and_svg_chart(client: TestClient) -> N
     dash = client.get("/api/dashboard")
     assert dash.status_code == 200
     data = dash.json()
+    assert data["today"]["total_credit_today"] == 580.0
+    assert data["today"]["total_paid_today"] == 200.0
     assert data["today"]["total_receivable"] == 985.0
     assert len(data["daily_series"]) == 7
     # Top debtors ordered by highest pending balance
@@ -1246,7 +1249,7 @@ def test_statements_pdf_csv_export_and_sqlite_backup(client: TestClient, tmp_pat
     assert csv_res.status_code == 200
     assert "text/csv" in csv_res.headers["content-type"]
     rows = list(csv.DictReader(io.StringIO(csv_res.text)))
-    assert len(rows) == 6
+    assert len(rows) == 7
     names = {r["customer_name"] for r in rows}
     assert {"Ramesh", "Priya", "Suresh"}.issubset(names)
 
@@ -1458,6 +1461,9 @@ def test_judge_polish_nav_nowrap_parsed_chips_and_qr_mark_paid(client: TestClien
     assert "Type:" in js and "pb-24" in html
     assert client.get("/manifest.json").status_code == 200
     assert client.get("/static/zabaani-icon.png").content.startswith(b"\x89PNG\r\n\x1a\n")
+    assert "route === 'home'" in js and "mobileCenterMicBtn.hidden" in js
+    assert "Type a khata command in any language" in html
+    assert "Pre-loaded sample khata" in js
     assert "/pay" in js and "upiMarkPaidBtn" in js
 
     priya = [c for c in client.get("/api/ledger").json()["customers"] if c["name"] == "Priya"][0]

@@ -434,7 +434,8 @@ function updateApiStatusUI(configured, demoMode = state.demoMode) {
       'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-indigo-50 border-indigo-300 text-indigo-950 hover:bg-indigo-100 transition-colors';
     setSpriteIconHref(els.apiStatusIcon, 'icon-sparkles');
     els.apiStatusText.textContent = 'Demo mode';
-    els.apiStatusPill.setAttribute('aria-label', 'Offline Demo Mode active using fixtures. Click to enter live Gemini API key.');
+    els.apiStatusPill.title = 'Pre-loaded sample khata · Live Gemini 2.5 Flash AI when key is added';
+    els.apiStatusPill.setAttribute('aria-label', 'Pre-loaded sample khata. Click to enter live Gemini 2.5 Flash API key.');
     els.keyWarningBanner.hidden = true;
     return;
   }
@@ -443,6 +444,7 @@ function updateApiStatusUI(configured, demoMode = state.demoMode) {
       'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100 transition-colors';
     setSpriteIconHref(els.apiStatusIcon, 'icon-check');
     els.apiStatusText.textContent = 'Ready';
+    els.apiStatusPill.title = 'Live Gemini 2.5 Flash AI active';
     els.apiStatusPill.setAttribute('aria-label', 'Gemini API status: Ready. Click to manage API key.');
     els.keyWarningBanner.hidden = true;
   } else {
@@ -450,6 +452,7 @@ function updateApiStatusUI(configured, demoMode = state.demoMode) {
       'min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 bg-red-50 border-red-300 text-red-900 hover:bg-red-100 transition-colors';
     setSpriteIconHref(els.apiStatusIcon, 'icon-alert-triangle');
     els.apiStatusText.textContent = 'key not set';
+    els.apiStatusPill.title = 'Add a Gemini API key to enable live voice AI';
     els.apiStatusPill.setAttribute('aria-label', 'Gemini API status: key not set. Click to enter API key.');
     els.keyWarningBanner.hidden = false;
   }
@@ -1352,8 +1355,10 @@ async function handleVoiceResponse(payload) {
   void speakText(replyText, replyLocale);
   announce(replyText || 'Khata updated');
   if (payload.transaction?.id) {
+    const actionWord = payload.intent === 'record_payment' ? 'Jama' : 'Udhaar';
+    const verb = payload.intent === 'record_payment' ? 'Recorded' : 'Added';
     const label = payload.customer_name
-      ? `${payload.customer_name}: ${formatInr(payload.total_amount)} saved`
+      ? `${verb} ${formatInr(payload.total_amount)} ${actionWord} for ${payload.customer_name}`
       : 'Khata entry saved';
     showToast(label, payload.transaction.id);
   }
@@ -2581,6 +2586,9 @@ function applyHashRoute(announceChange = false) {
   }
   if (els.primaryNav) {
     els.primaryNav.hidden = locked;
+  }
+  if (els.mobileCenterMicBtn) {
+    els.mobileCenterMicBtn.hidden = locked || route === 'home';
   }
 
   if (locked) {
