@@ -773,11 +773,13 @@ async def serve_index() -> FileResponse:
 
 
 _FAVICON_SVG = (
-    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'>"
-    "<rect width='32' height='32' rx='8' fill='#C2410C'/>"
-    "<rect x='6' y='6' width='16' height='20' rx='3' stroke='#FFFFFF' stroke-width='2' fill='#9A3412'/>"
-    "<line x1='10' y1='6' x2='10' y2='26' stroke='#FDE68A' stroke-width='2'/>"
-    "<path d='M14 14v4M17.5 11.5v9M21 13.5v5M24.5 15v2' stroke='#FFFFFF' stroke-width='2.1' stroke-linecap='round'/>"
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'>"
+    "<rect width='64' height='64' rx='14' fill='#C2410C'/>"
+    "<path d='M15 16.5h19.5l-2 4.2h-5.3c1.2 1.1 2 2.6 2.2 4.3H32.5l-2 4.1h-3c-.6 4.4-4 7.7-9.1 8.4l10.2 11.2h-6.4L13 37.5v-4h4.4c3.4 0 5.4-1.6 5.9-4.4H13.5l2-4.1h7.6c-.4-2.4-2.2-4.3-5.6-4.3H13.5l1.5-4.2Z' fill='#FFFFFF'/>"
+    "<rect x='33.5' y='30.5' width='3.6' height='8' rx='1.8' fill='#FFFFFF'/>"
+    "<rect x='39.5' y='23.5' width='3.6' height='19' rx='1.8' fill='#FFFFFF'/>"
+    "<rect x='45.5' y='16' width='3.6' height='31' rx='1.8' fill='#FFFFFF'/>"
+    "<rect x='51.5' y='22' width='3.6' height='20' rx='1.8' fill='#FFFFFF'/>"
     "</svg>"
 )
 
