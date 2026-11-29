@@ -792,11 +792,14 @@ async def serve_browser_icon() -> Response:
     return Response(content=_FAVICON_SVG, media_type="image/svg+xml")
 
 
+@app.get("/manifest.json", include_in_schema=False)
 @app.get("/manifest.webmanifest", include_in_schema=False)
 async def serve_manifest() -> FileResponse:
     """Serve the Web App Manifest cleanly from root scope."""
+    manifest_json = STATIC_DIR / "manifest.json"
+    target = manifest_json if manifest_json.is_file() else (STATIC_DIR / "manifest.webmanifest")
     return FileResponse(
-        STATIC_DIR / "manifest.webmanifest",
+        target,
         media_type="application/manifest+json",
     )
 

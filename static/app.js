@@ -896,7 +896,7 @@ function stopHandsfreeLoop() {
     state.handsfreeAudioCtx = null;
   }
   if (els.handsfreeToggleBtn) els.handsfreeToggleBtn.setAttribute('aria-pressed', 'false');
-  if (els.handsfreeToggleLabel) els.handsfreeToggleLabel.textContent = 'Hands-Free Mode: Off (Experimental)';
+  if (els.handsfreeToggleLabel) els.handsfreeToggleLabel.textContent = 'Hands-Free Mode: Off';
   if (els.handsfreeStateBadge) els.handsfreeStateBadge.hidden = true;
 }
 
@@ -1472,6 +1472,13 @@ function renderResultCard(payload) {
       span.textContent = labelText;
       chips.push(span);
     };
+    if (payload.intent === 'add_credit' || payload.intent === 'record_payment') {
+      const isUdhaar = payload.intent === 'add_credit';
+      addChip(
+        `Type: ${isUdhaar ? 'Udhaar' : 'Jama'}`,
+        isUdhaar ? 'bg-orange-50 border-orange-300 text-[#9A3412]' : 'bg-emerald-50 border-emerald-300 text-emerald-900',
+      );
+    }
     if (payload.customer_name) {
       addChip(`Customer: ${payload.customer_name}`, 'bg-orange-50 border-orange-300 text-[#9A3412]');
     }
@@ -1783,7 +1790,8 @@ function buildCustomerCard(customer, openCustomerId) {
   if (customer.over_limit) {
     const overChip = document.createElement('span');
     overChip.className = 'over-limit-chip status-chip status-chip--over-limit px-2 py-0.5 rounded-md bg-red-100 text-red-950 border border-red-400 text-[11px] font-extrabold';
-    overChip.textContent = 'Over limit';
+    const excess = Math.max(0, Number(customer.balance) - Number(customer.credit_limit || 0));
+    overChip.textContent = excess > 0 ? `Over limit (+${formatInr(excess)})` : 'Over limit';
     leftWrap.appendChild(overChip);
   } else if (customer.near_limit) {
     const limitChip = document.createElement('span');

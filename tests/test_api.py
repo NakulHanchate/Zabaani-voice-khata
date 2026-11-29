@@ -928,7 +928,7 @@ def test_pwa_manifest_service_worker_icons_and_offline_queue(client: TestClient)
 
     html = client.get("/").text
     js = client.get("/static/app.js").text
-    assert 'href="/manifest.webmanifest"' in html
+    assert 'href="/manifest.json"' in html
     assert 'id="offline-status-badge"' in html
     assert "serviceWorker.register('/sw.js'" in js
     assert "zabaani_offline_db" in js
@@ -1305,7 +1305,7 @@ def test_branding_logo_devanagari_wordmark_and_theme_colors(client: TestClient) 
     assert 'id="zabaani-brand-mark"' in html
     assert 'lang="hi"' in html and "ज़बानी" in html
     assert '<meta name="theme-color" content="#C2410C">' in html
-    assert "/static/icons/logo.svg" in html
+    assert "/static/zabaani-icon.png" in html
     assert manifest["theme_color"] == "#C2410C"
     assert any(icon["sizes"] == "192x192" for icon in manifest["icons"])
 
@@ -1455,6 +1455,9 @@ def test_judge_polish_nav_nowrap_parsed_chips_and_qr_mark_paid(client: TestClien
     assert 'id="result-parsed-chips"' in html
     assert 'id="upi-mark-paid-btn"' in html
     assert "Over limit" in js and "status-chip--over-limit" in js
+    assert "Type:" in js and "pb-24" in html
+    assert client.get("/manifest.json").status_code == 200
+    assert client.get("/static/zabaani-icon.png").content.startswith(b"\x89PNG\r\n\x1a\n")
     assert "/pay" in js and "upiMarkPaidBtn" in js
 
     priya = [c for c in client.get("/api/ledger").json()["customers"] if c["name"] == "Priya"][0]

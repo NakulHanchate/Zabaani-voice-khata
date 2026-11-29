@@ -6,7 +6,9 @@ const FONT_CACHE = 'zabaani-fonts-v1';
 
 const APP_SHELL_URLS = [
   '/',
+  '/manifest.json',
   '/manifest.webmanifest',
+  '/static/zabaani-icon.png',
   '/static/tailwind.css',
   '/static/styles.css',
   '/static/app.js',

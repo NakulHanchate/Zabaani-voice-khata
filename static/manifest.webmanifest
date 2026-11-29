@@ -1,11 +1,11 @@
 {
-  "name": "Zabaani — Voice-First Digital Khata",
+  "name": "Zabaani",
   "short_name": "Zabaani",
   "description": "Voice-first digital udhaar ledger and WhatsApp bill generator for Indian shopkeepers.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#FAF7F2",
+  "background_color": "#FFFBEB",
   "theme_color": "#C2410C",
   "lang": "en-IN",
   "icons": [
