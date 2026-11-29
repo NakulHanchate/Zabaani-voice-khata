@@ -1085,6 +1085,8 @@ def _classify_gemini_error(exc: genai_errors.APIError) -> str:
         return "Invalid or unauthorized Gemini API key. Check your GEMINI_API_KEY in .env or API Key settings."
     if code == 429 or status == "RESOURCE_EXHAUSTED":
         return "Gemini API rate limit reached. Please wait a moment and try again."
+    if code == 404 or status == "NOT_FOUND":
+        return "Configured Gemini model was not found for this API key. Check GEMINI_MODEL or key permissions."
     return "Could not process with Gemini right now. Please check your API key and network."
 
 

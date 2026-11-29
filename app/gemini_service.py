@@ -9,6 +9,7 @@ import wave
 from pathlib import Path
 
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.config import (
@@ -97,6 +98,43 @@ def _format_history_block(history: list[dict[str, str]] | None) -> str:
         if text:
             formatted.append(f"{role}: {text}")
     return "\n".join(formatted)
+
+
+_FALLBACK_FLASH_MODELS = ("gemini-flash-latest", "gemini-3.6-flash", "gemini-2.0-flash")
+
+
+def _generate_content_with_fallback(
+    client: genai.Client,
+    *,
+    contents: object,
+    config: types.GenerateContentConfig,
+    model: str | None = None,
+) -> types.GenerateContentResponse:
+    """Call Gemini generate_content and fall back across Flash aliases if a model returns 404."""
+    primary = (model or get_gemini_model()).strip() or "gemini-2.5-flash"
+    candidates = [primary]
+    for candidate in _FALLBACK_FLASH_MODELS:
+        if candidate not in candidates:
+            candidates.append(candidate)
+
+    last_exc: Exception | None = None
+    for idx, candidate in enumerate(candidates):
+        try:
+            return client.models.generate_content(
+                model=candidate,
+                contents=contents,
+                config=config,
+            )
+        except genai_errors.APIError as exc:
+            code = getattr(exc, "code", None)
+            status = str(getattr(exc, "status", "") or "").upper()
+            if (code == 404 or status == "NOT_FOUND") and idx < len(candidates) - 1:
+                last_exc = exc
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("No Gemini model candidates configured")
 
 
 def normalize_audio_mime_type(mime_type: str | None) -> str:
@@ -313,8 +351,8 @@ def extract_from_audio(
         ctx_lines.append(f"Recent Conversation:\n{hist_ctx}")
     prompt_parts.append("\n\n".join(ctx_lines))
 
-    response = client.models.generate_content(
-        model=get_gemini_model(),
+    response = _generate_content_with_fallback(
+        client,
         contents=prompt_parts,
         config=types.GenerateContentConfig(
             system_instruction=_SYSTEM_INSTRUCTION,
@@ -350,8 +388,8 @@ def extract_from_text(
     if hist_ctx:
         prompt_sections.append(f"Recent Conversation:\n{hist_ctx}")
 
-    response = client.models.generate_content(
-        model=get_gemini_model(),
+    response = _generate_content_with_fallback(
+        client,
         contents=["\n\n".join(prompt_sections)],
         config=types.GenerateContentConfig(
             system_instruction=_SYSTEM_INSTRUCTION,
@@ -472,8 +510,8 @@ def extract_import_from_photo(
 
     clean_mime = normalize_image_mime_type(mime_type)
     client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=get_gemini_model(),
+    response = _generate_content_with_fallback(
+        client,
         contents=[
             types.Part.from_bytes(data=image_bytes, mime_type=clean_mime),
             "Read this Indian paper khata / udhaar notebook page and extract each customer's name, net pending INR balance, and optional line entries as JSON.",
@@ -651,8 +689,8 @@ def answer_ledger_question(
         contents.append(question.strip())
 
     tool = types.Tool(function_declarations=_ask_function_declarations())
-    response = client.models.generate_content(
-        model=get_gemini_model(),
+    response = _generate_content_with_fallback(
+        client,
         contents=contents,
         config=types.GenerateContentConfig(
             system_instruction=(
