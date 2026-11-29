@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
+import wave
 from pathlib import Path
 
 from google import genai
 from google.genai import types
 
-from app.config import get_gemini_model, is_demo_mode, is_valid_api_key, resolve_gemini_api_key
+from app.config import (
+    get_gemini_model,
+    get_gemini_tts_model,
+    is_demo_mode,
+    is_valid_api_key,
+    resolve_gemini_api_key,
+)
 from app.db import (
+    get_ledger_summary,
+    get_recovery_list,
     query_customer_balance,
     query_overdue_customers,
     query_top_debtors,
@@ -27,27 +37,66 @@ from app.whatsapp import format_inr
 
 _DEMO_FIXTURES_PATH = Path(__file__).resolve().parent.parent / "static" / "demo" / "fixtures.json"
 
-_SYSTEM_INSTRUCTION = """You are Zabaani, an expert voice ledger assistant for Indian kirana shopkeepers, street vendors, and small merchants.
-The speaker may speak in Hindi, Hinglish (Hindi+English code-mixing), Kannada, Tamil, Telugu, Marathi, Bengali, or Indian English, often with regional accents or background shop noise.
+_SYSTEM_INSTRUCTION = """You are Zabaani, a warm, knowledgeable voice assistant and digital khata helper for Indian shopkeepers and everyday users.
+The user may speak or type in ANY language (Hindi, Hinglish, Kannada, Tamil, Telugu, Marathi, Bengali, Malayalam, Punjabi, Gujarati, English, or any other language), often with regional accents or background shop noise.
 
 Your job is to:
 1. Accurately transcribe the speech into `transcript` (preserving Indian product names like aata, tel, chawal, dal, chini, doodh, chai patti).
-2. Identify `detected_language`: one of "hi", "hinglish", "kn", "en", "ta", "te", "mr", or "bn".
-3. Choose `tts_locale`: "hi-IN" (hi/hinglish), "kn-IN" (kn), "en-IN" (en), "ta-IN" (ta), "te-IN" (te), "mr-IN" (mr), or "bn-IN" (bn).
+2. Identify `detected_language`: BCP-47 code or language name matching what the user used (e.g. "hi", "hinglish", "kn", "ta", "te", "mr", "bn", "ml", "pa", "gu", "en", etc.).
+3. Choose `tts_locale`: valid BCP-47 locale for spoken playback (e.g. "hi-IN", "kn-IN", "ta-IN", "te-IN", "mr-IN", "bn-IN", "ml-IN", "en-IN", "fr-FR"). Fall back to "en-IN" if unsure.
 4. Classify `intent`:
-   - "add_credit": Shopkeeper is recording goods given on credit (udhaar / udri / saala / kadan / baki / khata likh do).
+   - "add_credit": User is recording goods given on credit (udhaar / udri / saala / kadan / baki / khata likh do).
    - "record_payment": Customer paid or deposited money (jama / diya / varavu / kottidare / paid / settled).
-   - "check_balance": Shopkeeper asks how much a specific customer owes (baaki kitna hai / total balance / hisaab / baki eshtu / evvalavu).
-   - "daily_summary": Shopkeeper asks for today's overall shop summary across all customers (e.g. "Aaj ka total hisaab batao", "How much udhaar today?", "Ivattu ottu hisab helu").
-   - "weekly_summary": Shopkeeper asks for the 7-day / weekly shop summary across all customers (e.g. "Is hafte ka hisaab batao", "This week's summary", "7 din ka total").
-   - "correct_last": Shopkeeper is fixing a misheard amount on the last entry (e.g. "nahi, 350 tha", "sorry 200 nahi 250 karo", "change last amount to 400"). Set `total_amount` to the corrected rupee value; `customer_name` may be empty.
-   - "unknown": Speech is silent, too noisy/unclear to be sure of customer/amount, or unrelated to shop accounts.
-5. Extract `customer_name` cleanly (e.g. "Ramesh", "Priya", "Suresh"), omitting honorifics like "ji", "bhai", "avaru", "garu". For "daily_summary", leave `customer_name` empty.
-6. For "add_credit", extract every itemized product into `items` (name, quantity, price in INR). Compute `total_amount` as the sum of item prices (or the stated total if items have no individual prices; set price=0 for any item without a stated price).
+   - "check_balance": User asks specifically how much one customer owes (e.g. "Priya ka total baaki kitna hai?"). If they also ask a follow-up question like how to collect it, answer BOTH using the provided ledger snapshot in 2-4 helpful sentences.
+   - "daily_summary": User asks for today's overall shop summary across all customers.
+   - "weekly_summary": User asks for the 7-day / weekly shop summary across all customers.
+   - "correct_last": User is fixing a misheard amount on the last entry (e.g. "nahi, 350 tha"). Set `total_amount` to the corrected rupee value; `customer_name` may be empty.
+   - "chat": General questions, explanations (e.g. "What is UPI?"), business/collection advice, follow-up questions, ledger questions not covered above, or small talk. Leave `items` empty and `total_amount` as 0 unless quoting a specific amount.
+   - "unknown": ONLY when the audio is silent, blank, or completely unintelligible due to noise. Never use "unknown" for valid questions or general conversation.
+5. Extract `customer_name` cleanly for khata actions (omitting honorifics like "ji", "bhai", "avaru", "garu"). Leave empty for summaries or general "chat".
+6. For "add_credit", extract every itemized product into `items` (name, quantity, price in INR). Compute `total_amount` as the sum of item prices (or stated total; set price=0 for any item without a stated price).
 7. For "record_payment", extract the paid `total_amount` in INR and leave `items` empty.
-8. If background shop noise makes a name or price ambiguous, do NOT guess—set `intent="unknown"` while still writing whatever you heard in `transcript` and asking politely to repeat in `spoken_reply`.
-9. Write a short, warm 1-sentence `spoken_reply` in the SAME language the shopkeeper spoke.
+8. Never invent ledger numbers or balances. If the user asks about their customers, balances, or overdue accounts, rely strictly on the real Ledger Snapshot provided in the prompt. Never output SQL.
+9. Write `spoken_reply` in the SAME language and script style the user used:
+   - For "chat" and compound questions: write a helpful, complete, natural reply of 2-4 short sentences in plain spoken style (NO markdown, NO bullet points, NO asterisks, NO emoji).
+   - For simple khata entries: write a warm, clear 2-sentence confirmation stating what was recorded and any helpful next detail.
 """
+
+
+def _build_ledger_context_snapshot() -> str:
+    """Build a compact read-only snapshot of real SQLite ledger numbers for grounded replies."""
+    try:
+        ledger = get_ledger_summary()
+        recovery = get_recovery_list()
+    except Exception:
+        return ""
+    lines = [
+        f"Total receivable: {format_inr(ledger.total_receivable)} across {ledger.customer_count} customers."
+    ]
+    for cust in ledger.customers[:10]:
+        limit_note = f", limit {format_inr(cust.credit_limit)}" if cust.credit_limit else ""
+        overdue_days = cust.aging.oldest_days if cust.aging else 0
+        lines.append(
+            f"- {cust.name}: balance {format_inr(cust.balance)} (credit {format_inr(cust.total_credit)}, paid {format_inr(cust.total_paid)}, oldest unpaid {overdue_days}d{limit_note})"
+        )
+    if recovery.items:
+        top = ", ".join(f"{r.name} ({format_inr(r.balance)}, {r.oldest_days}d)" for r in recovery.items[:3])
+        lines.append(f"Top overdue to chase: {top}.")
+    return "\n".join(lines)
+
+
+def _format_history_block(history: list[dict[str, str]] | None) -> str:
+    """Format up to the last 6 conversation turns cleanly for prompt context."""
+    if not history:
+        return ""
+    turns = history[-6:]
+    formatted = []
+    for turn in turns:
+        role = "User" if str(turn.get("role", "")).lower() == "user" else "Assistant"
+        text = " ".join(str(turn.get("text", "")).split())
+        if text:
+            formatted.append(f"{role}: {text}")
+    return "\n".join(formatted)
 
 
 def normalize_audio_mime_type(mime_type: str | None) -> str:
@@ -194,7 +243,7 @@ def _match_demo_text_fixture(phrase: str) -> VoiceExtraction:
             total_amount=amount,
             spoken_reply=f"{candidate_name} ke ₹{amount:g} jama darj kiye.",
         )
-    if amount > 0:
+    if amount > 0 and any(tok in lowered for tok in ("udhaar", "likh", "aata", "tel", "chawal", "sugar", "dal", "credit", "udri")):
         return VoiceExtraction(
             transcript=cleaned,
             detected_language="hinglish",
@@ -205,7 +254,34 @@ def _match_demo_text_fixture(phrase: str) -> VoiceExtraction:
             total_amount=amount,
             spoken_reply=f"{candidate_name} ke khaate mein ₹{amount:g} likh diya.",
         )
-    return _match_demo_audio_fixture()
+    if "upi" in lowered:
+        return VoiceExtraction(
+            transcript=cleaned,
+            detected_language="en",
+            tts_locale="en-IN",
+            intent="chat",
+            spoken_reply=(
+                "UPI stands for Unified Payments Interface, an instant bank-to-bank payment system in India. "
+                "Customers can scan your Zabaani UPI QR code with any app like PhonePe, Google Pay, or Paytm to pay directly into your bank account. "
+                "It works 24 hours a day with zero cash handling."
+            ),
+        )
+    is_ascii = all(ord(c) < 128 for c in cleaned)
+    return VoiceExtraction(
+        transcript=cleaned,
+        detected_language="en" if is_ascii else "hinglish",
+        tts_locale="en-IN" if is_ascii else "hi-IN",
+        intent="chat",
+        spoken_reply=(
+            "I am running in offline demo mode right now, so I can log sample khata entries, check balances, and explain basic shop topics. "
+            "For full live answers in any language, add your Gemini API key in Settings. "
+            "You can also tap any example phrase below to test credit, payment, or summary entries."
+            if is_ascii
+            else "Abhi main offline demo mode mein hoon, isliye main sample khata entries aur basic sawaalon ka jawab de sakta hoon. "
+            "Kisi bhi bhasha mein poora live jawab paane ke liye Settings mein apna Gemini API key daalein. "
+            "Aap neeche diye gaye example phrases bhi dabakar test kar sakte hain."
+        ),
+    )
 
 
 def extract_from_audio(
@@ -213,9 +289,10 @@ def extract_from_audio(
     mime_type: str | None = None,
     api_key_override: str | None = None,
     clip_name: str | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> VoiceExtraction:
     """Send raw audio bytes directly to Gemini 2.5 Flash for transcription and JSON extraction."""
-    if is_demo_mode():
+    if is_demo_mode() and not is_valid_api_key(api_key_override):
         return _match_demo_audio_fixture(clip_name=clip_name)
 
     api_key = resolve_gemini_api_key(api_key_override)
@@ -224,17 +301,26 @@ def extract_from_audio(
 
     clean_mime = normalize_audio_mime_type(mime_type)
     client = genai.Client(api_key=api_key)
+    prompt_parts: list[object] = [
+        types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime),
+    ]
+    ledger_ctx = _build_ledger_context_snapshot()
+    hist_ctx = _format_history_block(history)
+    ctx_lines = ["Listen to the user's audio and extract the structured JSON response."]
+    if ledger_ctx:
+        ctx_lines.append(f"Real Ledger Snapshot (use only these real figures if asked):\n{ledger_ctx}")
+    if hist_ctx:
+        ctx_lines.append(f"Recent Conversation:\n{hist_ctx}")
+    prompt_parts.append("\n\n".join(ctx_lines))
+
     response = client.models.generate_content(
         model=get_gemini_model(),
-        contents=[
-            types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime),
-            "Transcribe this shopkeeper voice note and extract the structured khata JSON.",
-        ],
+        contents=prompt_parts,
         config=types.GenerateContentConfig(
             system_instruction=_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
             response_schema=VoiceExtraction,
-            temperature=0.1,
+            temperature=0.2,
         ),
     )
     return _parse_response(response)
@@ -243,9 +329,10 @@ def extract_from_audio(
 def extract_from_text(
     phrase: str,
     api_key_override: str | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> VoiceExtraction:
-    """Extract structured khata intent from a spoken-style phrase using Gemini 2.5 Flash."""
-    if is_demo_mode():
+    """Extract structured khata intent or conversational answer using Gemini 2.5 Flash."""
+    if is_demo_mode() and not is_valid_api_key(api_key_override):
         return _match_demo_text_fixture(phrase)
 
     api_key = resolve_gemini_api_key(api_key_override)
@@ -253,23 +340,91 @@ def extract_from_text(
         raise RuntimeError("key not set")
 
     client = genai.Client(api_key=api_key)
+    ledger_ctx = _build_ledger_context_snapshot()
+    hist_ctx = _format_history_block(history)
+    prompt_sections = [
+        f"User utterance: {phrase.strip()}\nKeep `transcript` faithful to the utterance and return the structured JSON response."
+    ]
+    if ledger_ctx:
+        prompt_sections.append(f"Real Ledger Snapshot (use only these real figures if asked):\n{ledger_ctx}")
+    if hist_ctx:
+        prompt_sections.append(f"Recent Conversation:\n{hist_ctx}")
+
     response = client.models.generate_content(
         model=get_gemini_model(),
-        contents=[
-            f"Shopkeeper utterance: {phrase.strip()}\n"
-            "Keep `transcript` faithful to the utterance and extract the structured khata JSON."
-        ],
+        contents=["\n\n".join(prompt_sections)],
         config=types.GenerateContentConfig(
             system_instruction=_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
             response_schema=VoiceExtraction,
-            temperature=0.1,
+            temperature=0.2,
         ),
     )
     result = _parse_response(response)
     if not result.transcript:
         result.transcript = phrase.strip()
     return result
+
+
+def synthesize_speech_wav(
+    text: str,
+    locale: str = "en-IN",
+    api_key_override: str | None = None,
+) -> bytes:
+    """Synthesize spoken WAV audio via Gemini TTS model for browsers lacking a local voice."""
+    api_key = resolve_gemini_api_key(api_key_override)
+    if not is_valid_api_key(api_key):
+        raise RuntimeError("key not set")
+
+    clean_text = " ".join((text or "").split())[:1200]
+    if not clean_text:
+        raise ValueError("Text is required for speech synthesis.")
+
+    client = genai.Client(api_key=api_key)
+    response = client.models.generate_content(
+        model=get_gemini_tts_model(),
+        contents=f"Read aloud naturally in {locale}: {clean_text}",
+        config=types.GenerateContentConfig(
+            response_modalities=["AUDIO"],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name="Kore")
+                )
+            ),
+        ),
+    )
+
+    raw_audio: bytes | None = None
+    mime_type = ""
+    for cand in getattr(response, "candidates", None) or []:
+        content = getattr(cand, "content", None)
+        for part in getattr(content, "parts", None) or []:
+            inline = getattr(part, "inline_data", None)
+            if inline is not None and getattr(inline, "data", None):
+                raw_audio = bytes(inline.data)
+                mime_type = str(getattr(inline, "mime_type", "") or "").lower()
+                break
+        if raw_audio:
+            break
+
+    if not raw_audio:
+        raise ValueError("Gemini TTS returned no audio data.")
+
+    if raw_audio.startswith(b"RIFF") or "wav" in mime_type:
+        return raw_audio
+
+    # Gemini TTS emits raw 24 kHz 16-bit mono linear PCM (audio/L16 or audio/pcm)
+    sample_rate = 24000
+    rate_match = re.search(r"rate=(\d+)", mime_type)
+    if rate_match:
+        sample_rate = int(rate_match.group(1))
+    wav_buf = io.BytesIO()
+    with wave.open(wav_buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(raw_audio)
+    return wav_buf.getvalue()
 
 
 def normalize_image_mime_type(mime_type: str | None) -> str:

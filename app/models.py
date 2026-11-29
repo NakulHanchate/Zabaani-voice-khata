@@ -2,9 +2,27 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+_BCP47_LOCALE_RE = re.compile(r"^[a-z]{2,3}(?:-[A-Z]{2})?$")
+
+
+def normalize_tts_locale(value: object, fallback: str = "en-IN") -> str:
+    """Validate and normalize a BCP-47 locale (^[a-z]{2,3}(-[A-Z]{2})?$), falling back safely."""
+    raw = str(value or "").strip().replace("_", "-")
+    if not raw:
+        return fallback
+    parts = raw.split("-")
+    if len(parts) == 1:
+        candidate = parts[0].lower()
+    elif len(parts) == 2:
+        candidate = f"{parts[0].lower()}-{parts[1].upper()}"
+    else:
+        return fallback
+    return candidate if _BCP47_LOCALE_RE.match(candidate) else fallback
 
 
 class ExtractedItem(BaseModel):
@@ -26,13 +44,13 @@ class VoiceExtraction(BaseModel):
         default="",
         description="Accurate verbatim transcript preserving Hindi, Hinglish, Kannada, Tamil, Telugu, Marathi, Bengali, or English.",
     )
-    detected_language: Literal["hi", "hinglish", "kn", "en", "ta", "te", "mr", "bn"] = Field(
-        default="hinglish",
-        description="Primary language or code-mix spoken.",
+    detected_language: str = Field(
+        default="en",
+        description="Primary language or code-mix spoken (BCP-47 code or language name, any language).",
     )
-    tts_locale: Literal["hi-IN", "kn-IN", "en-IN", "ta-IN", "te-IN", "mr-IN", "bn-IN"] = Field(
-        default="hi-IN",
-        description="Best BCP-47 locale for browser speechSynthesis confirmation.",
+    tts_locale: str = Field(
+        default="en-IN",
+        description="Best BCP-47 locale for speech playback, e.g. 'hi-IN', 'kn-IN', 'ta-IN', 'ml-IN', 'en-IN'.",
     )
     intent: Literal[
         "add_credit",
@@ -41,10 +59,11 @@ class VoiceExtraction(BaseModel):
         "daily_summary",
         "weekly_summary",
         "correct_last",
+        "chat",
         "unknown",
     ] = Field(
         default="unknown",
-        description="Shopkeeper action intent.",
+        description="Shopkeeper action or general conversational 'chat' intent.",
     )
     customer_name: str = Field(
         default="",
@@ -61,8 +80,19 @@ class VoiceExtraction(BaseModel):
     )
     spoken_reply: str = Field(
         default="",
-        description="Short natural 1-sentence confirmation in the user's spoken language.",
+        description="Natural 2-4 sentence spoken reply in the SAME language and script style the user used (plain spoken style, no markdown or emoji).",
     )
+
+    @field_validator("detected_language", mode="before")
+    @classmethod
+    def _clean_detected_language(cls, value: object) -> str:
+        cleaned = str(value or "").strip()
+        return cleaned or "en"
+
+    @field_validator("tts_locale", mode="before")
+    @classmethod
+    def _validate_tts_locale(cls, value: object) -> str:
+        return normalize_tts_locale(value, fallback="en-IN")
 
 
 class TransactionItemOut(BaseModel):
@@ -287,11 +317,36 @@ class AskLedgerResponse(BaseModel):
     tts_locale: str = "hi-IN"
 
 
+class ChatHistoryTurn(BaseModel):
+    """Single recent conversation turn sent for multi-turn voice/chat context."""
+
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=1500)
+
+
 class TextVoiceRequest(BaseModel):
-    """Text phrase payload for testing example phrases or typed fallback."""
+    """Text phrase payload for testing example phrases, typed questions, or follow-ups."""
 
     text: str = Field(min_length=1, max_length=500)
     confirm_new: bool = False
+    history: list[ChatHistoryTurn] = Field(default_factory=list)
+
+    @field_validator("history", mode="after")
+    @classmethod
+    def _cap_history(cls, value: list[ChatHistoryTurn]) -> list[ChatHistoryTurn]:
+        return value[-6:]
+
+
+class TtsRequest(BaseModel):
+    """Server-side Gemini TTS fallback synthesis request."""
+
+    text: str = Field(min_length=1, max_length=1200)
+    locale: str = Field(default="en-IN", max_length=24)
+
+    @field_validator("locale", mode="before")
+    @classmethod
+    def _validate_locale(cls, value: object) -> str:
+        return normalize_tts_locale(value, fallback="en-IN")
 
 
 class VoiceProcessResponse(BaseModel):

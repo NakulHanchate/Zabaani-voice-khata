@@ -61,6 +61,11 @@ const state = {
   pointerDownAt: 0,
   justStoppedByHold: false,
   speechUnlocked: false,
+  speechSessionId: 0,
+  speechKeepAliveId: null,
+  activeAudioEl: null,
+  activeAudioUrl: null,
+  chatHistory: [],
   pendingDeleteCustomer: null,
   deleteDialogTrigger: null,
   toastTimerId: null,
@@ -107,6 +112,13 @@ const els = {
   handsfreeToggleBtn: document.getElementById('handsfree-toggle-btn'),
   handsfreeToggleLabel: document.getElementById('handsfree-toggle-label'),
   handsfreeStateBadge: document.getElementById('handsfree-state-badge'),
+  voiceChatForm: document.getElementById('voice-chat-form'),
+  voiceChatInput: document.getElementById('voice-chat-input'),
+  voiceChatSendBtn: document.getElementById('voice-chat-send-btn'),
+  ttsFallbackNotice: document.getElementById('tts-fallback-notice'),
+  chatThreadSection: document.getElementById('chat-thread-section'),
+  chatThreadList: document.getElementById('chat-thread-list'),
+  clearChatBtn: document.getElementById('clear-chat-btn'),
   voiceSection: document.getElementById('voice-section'),
   settingsSection: document.getElementById('settings-section'),
   settingsKeyBtn: document.getElementById('settings-key-btn'),
@@ -130,6 +142,7 @@ const els = {
   resultIntentBadge: document.getElementById('result-intent-badge'),
   resultLangBadge: document.getElementById('result-lang-badge'),
   resultHeading: document.getElementById('result-heading'),
+  resultAmountWrap: document.getElementById('result-amount-wrap'),
   resultAmountLabel: document.getElementById('result-amount-label'),
   resultAmount: document.getElementById('result-amount'),
   resultEditAmountBtn: document.getElementById('result-edit-amount-btn'),
@@ -455,45 +468,212 @@ function unlockSpeechSynthesis() {
   }
 }
 
-function speakText(text, locale = 'hi-IN') {
+function showTtsNotice(msg = '') {
+  if (!els.ttsFallbackNotice) return;
+  if (!msg) {
+    els.ttsFallbackNotice.hidden = true;
+    els.ttsFallbackNotice.textContent = '';
+  } else {
+    els.ttsFallbackNotice.textContent = msg;
+    els.ttsFallbackNotice.hidden = false;
+  }
+}
+
+function stopActiveSpeech() {
+  state.speechSessionId += 1;
+  if (state.speechKeepAliveId) {
+    clearInterval(state.speechKeepAliveId);
+    state.speechKeepAliveId = null;
+  }
+  if ('speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore cancel errors
+    }
+  }
+  if (state.activeAudioEl) {
+    try {
+      state.activeAudioEl.pause();
+    } catch {
+      // Ignore audio pause errors
+    }
+    state.activeAudioEl = null;
+  }
+  if (state.activeAudioUrl) {
+    URL.revokeObjectURL(state.activeAudioUrl);
+    state.activeAudioUrl = null;
+  }
+  if (els.speakingBadge) els.speakingBadge.hidden = true;
+}
+
+function splitSpeechChunks(text) {
+  const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+  const rawParts = cleaned.split(/(?<=[.!?।॥])\s+/);
+  const chunks = [];
+  for (const part of rawParts) {
+    const piece = part.trim();
+    if (!piece) continue;
+    if (piece.length <= 180) {
+      chunks.push(piece);
+      continue;
+    }
+    const words = piece.split(' ');
+    let cur = '';
+    for (const w of words) {
+      if ((cur + ' ' + w).trim().length > 160 && cur) {
+        chunks.push(cur.trim());
+        cur = w;
+      } else {
+        cur = cur ? `${cur} ${w}` : w;
+      }
+    }
+    if (cur.trim()) chunks.push(cur.trim());
+  }
+  return chunks.length > 0 ? chunks : [cleaned];
+}
+
+function ensureVoicesLoaded(timeoutMs = 600) {
+  if (!('speechSynthesis' in window)) return Promise.resolve([]);
+  const existing = window.speechSynthesis.getVoices();
+  if (existing && existing.length > 0) return Promise.resolve(existing);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.speechSynthesis.removeEventListener?.('voiceschanged', onChanged);
+      resolve(window.speechSynthesis.getVoices() || []);
+    };
+    const onChanged = () => finish();
+    window.speechSynthesis.addEventListener?.('voiceschanged', onChanged);
+    window.setTimeout(finish, timeoutMs);
+  });
+}
+
+function pickBrowserVoice(voices, locale) {
+  if (!Array.isArray(voices) || voices.length === 0) return null;
+  const target = String(locale || 'en-IN').toLowerCase();
+  const prefix = target.split('-')[0];
+  return (
+    voices.find((v) => v.lang && v.lang.toLowerCase() === target) ||
+    voices.find((v) => v.lang && v.lang.toLowerCase().split('-')[0] === prefix) ||
+    null
+  );
+}
+
+async function speakViaServerTts(text, locale, sessionId) {
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    const sessionKey = getSessionApiKey();
+    if (sessionKey) headers['X-Gemini-Api-Key'] = sessionKey;
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ text: String(text || '').slice(0, 1200), locale }),
+    });
+    if (!res.ok || sessionId !== state.speechSessionId) {
+      return false;
+    }
+    const wavBlob = await res.blob();
+    if (sessionId !== state.speechSessionId || wavBlob.size < 44) {
+      return false;
+    }
+    const url = URL.createObjectURL(wavBlob);
+    const audio = new Audio(url);
+    state.activeAudioEl = audio;
+    state.activeAudioUrl = url;
+    if (els.speakingBadge) els.speakingBadge.hidden = false;
+    audio.addEventListener('ended', () => {
+      if (sessionId === state.speechSessionId && els.speakingBadge) els.speakingBadge.hidden = true;
+      URL.revokeObjectURL(url);
+      if (state.activeAudioUrl === url) state.activeAudioUrl = null;
+      if (state.activeAudioEl === audio) state.activeAudioEl = null;
+    });
+    audio.addEventListener('error', () => {
+      if (sessionId === state.speechSessionId && els.speakingBadge) els.speakingBadge.hidden = true;
+      URL.revokeObjectURL(url);
+      if (state.activeAudioUrl === url) state.activeAudioUrl = null;
+    });
+    await audio.play();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function speakText(text, locale = 'en-IN') {
   if (!text) return;
   state.lastReplyText = text;
-  state.lastTtsLocale = locale;
-  if (state.ttsMuted || !('speechSynthesis' in window)) {
-    els.speakingBadge.hidden = true;
+  state.lastTtsLocale = locale || 'en-IN';
+  showTtsNotice('');
+  stopActiveSpeech();
+  const sessionId = state.speechSessionId;
+
+  if (state.ttsMuted) {
     return;
   }
 
-  try {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = locale;
-    utterance.rate = 0.98;
+  const canSynth = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+  const voices = canSynth ? await ensureVoicesLoaded(600) : [];
+  if (sessionId !== state.speechSessionId) return;
 
-    const voices = window.speechSynthesis.getVoices();
-    const prefix = locale.split('-')[0].toLowerCase();
-    const preferredVoice =
-      voices.find((v) => v.lang.toLowerCase() === locale.toLowerCase()) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(prefix)) ||
-      voices.find((v) => v.lang.toLowerCase() === 'en-in');
+  const matchedVoice = canSynth ? pickBrowserVoice(voices, state.lastTtsLocale) : null;
+  if (matchedVoice) {
+    const chunks = splitSpeechChunks(text);
+    // Delay slightly after cancel() so Chromium/Safari never drops the first utterance
+    await new Promise((r) => window.setTimeout(r, 60));
+    if (sessionId !== state.speechSessionId) return;
 
-    if (preferredVoice) {
-      utterance.voice = preferredVoice;
+    // Chrome long-speech keep-alive workaround
+    state.speechKeepAliveId = window.setInterval(() => {
+      if (sessionId !== state.speechSessionId || !window.speechSynthesis.speaking) {
+        clearInterval(state.speechKeepAliveId);
+        state.speechKeepAliveId = null;
+        return;
+      }
+      try {
+        window.speechSynthesis.pause();
+        window.speechSynthesis.resume();
+      } catch {
+        // Ignore platform pause/resume restrictions
+      }
+    }, 10_000);
+
+    let failed = false;
+    for (let i = 0; i < chunks.length; i += 1) {
+      if (sessionId !== state.speechSessionId) return;
+      const spokenOk = await new Promise((resolve) => {
+        const utterance = new SpeechSynthesisUtterance(chunks[i]);
+        utterance.lang = state.lastTtsLocale;
+        utterance.voice = matchedVoice;
+        utterance.rate = 0.98;
+        utterance.addEventListener('start', () => {
+          if (sessionId === state.speechSessionId && els.speakingBadge) els.speakingBadge.hidden = false;
+        });
+        utterance.addEventListener('end', () => resolve(true));
+        utterance.addEventListener('error', () => resolve(false));
+        window.speechSynthesis.speak(utterance);
+      });
+      if (!spokenOk) {
+        failed = true;
+        break;
+      }
     }
+    if (state.speechKeepAliveId) {
+      clearInterval(state.speechKeepAliveId);
+      state.speechKeepAliveId = null;
+    }
+    if (sessionId === state.speechSessionId && els.speakingBadge) els.speakingBadge.hidden = true;
+    if (!failed) return;
+  }
 
-    utterance.addEventListener('start', () => {
-      els.speakingBadge.hidden = false;
-    });
-    utterance.addEventListener('end', () => {
-      els.speakingBadge.hidden = true;
-    });
-    utterance.addEventListener('error', () => {
-      els.speakingBadge.hidden = true;
-    });
-
-    window.speechSynthesis.speak(utterance);
-  } catch {
-    els.speakingBadge.hidden = true;
+  // Fallback to Gemini /api/tts if no local browser voice exists or speechSynthesis errored
+  const serverOk = await speakViaServerTts(text, state.lastTtsLocale, sessionId);
+  if (!serverOk && sessionId === state.speechSessionId) {
+    if (els.speakingBadge) els.speakingBadge.hidden = true;
+    showTtsNotice(`Spoken voice for "${state.lastTtsLocale}" is unavailable on this device — showing full reply text.`);
   }
 }
 
@@ -505,8 +685,8 @@ function toggleTtsMute() {
   if (els.settingsTtsBtn) {
     els.settingsTtsBtn.textContent = state.ttsMuted ? 'Voice Reply: Muted (Turn On)' : 'Voice Reply: On (Mute)';
   }
-  if (state.ttsMuted && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+  if (state.ttsMuted) {
+    stopActiveSpeech();
   }
 }
 
@@ -949,6 +1129,10 @@ async function postVoiceFormData(blob, mimeType) {
   const formData = new FormData();
   formData.append('audio', blob, `voice-note.${ext}`);
   formData.append('mime_type', safeMime);
+  if (Array.isArray(state.chatHistory) && state.chatHistory.length > 0) {
+    const recent = state.chatHistory.slice(-6).map((t) => ({ role: t.role, text: t.text }));
+    formData.append('history', JSON.stringify(recent));
+  }
   return fetchJson('/api/voice', { method: 'POST', body: formData }, 35_000);
 }
 
@@ -1042,11 +1226,77 @@ function buildClarifiedPhrase(payload, chosenName) {
   return `${chosenName} ka baaki kitna hai?`;
 }
 
+function renderChatThread() {
+  if (!els.chatThreadSection || !els.chatThreadList) return;
+  if (!Array.isArray(state.chatHistory) || state.chatHistory.length === 0) {
+    els.chatThreadList.replaceChildren();
+    els.chatThreadSection.hidden = true;
+    return;
+  }
+  const nodes = state.chatHistory.map((turn) => {
+    const isUser = turn.role === 'user';
+    const wrapper = document.createElement('div');
+    wrapper.className = isUser ? 'flex justify-end' : 'flex justify-start';
+
+    const bubble = document.createElement('div');
+    bubble.className = isUser
+      ? 'chat-bubble-user max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm font-medium space-y-1'
+      : 'chat-bubble-assistant max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm space-y-2';
+
+    const textP = document.createElement('p');
+    textP.className = isUser ? 'font-semibold' : 'leading-relaxed';
+    textP.textContent = turn.text;
+    bubble.appendChild(textP);
+
+    if (!isUser) {
+      const footer = document.createElement('div');
+      footer.className = 'flex items-center justify-between gap-2';
+      const langSpan = document.createElement('span');
+      langSpan.className = 'text-[11px] font-semibold text-zinc-600';
+      langSpan.textContent = turn.locale || '';
+
+      const replayBtn = document.createElement('button');
+      replayBtn.type = 'button';
+      replayBtn.className =
+        'min-h-[36px] px-2.5 py-1 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-zinc-800 inline-flex items-center gap-1';
+      const replayTxt = document.createElement('span');
+      replayTxt.textContent = 'Replay';
+      replayBtn.replaceChildren(createSpriteIcon('icon-volume-2', 'w-3.5 h-3.5 shrink-0'), replayTxt);
+      replayBtn.addEventListener('click', () => {
+        unlockSpeechSynthesis();
+        void speakText(turn.text, turn.locale || 'en-IN');
+      });
+
+      footer.append(langSpan, replayBtn);
+      bubble.appendChild(footer);
+    }
+
+    wrapper.appendChild(bubble);
+    return wrapper;
+  });
+
+  els.chatThreadList.replaceChildren(...nodes);
+  els.chatThreadSection.hidden = false;
+  els.chatThreadList.scrollTop = els.chatThreadList.scrollHeight;
+}
+
+function recordConversationExchange(userText, assistantText, locale = 'en-IN') {
+  const u = String(userText || '').trim();
+  const a = String(assistantText || '').trim();
+  if (u) state.chatHistory.push({ role: 'user', text: u });
+  if (a) state.chatHistory.push({ role: 'assistant', text: a, locale });
+  if (state.chatHistory.length > 6) {
+    state.chatHistory = state.chatHistory.slice(-6);
+  }
+  renderChatThread();
+}
+
 async function submitPhraseText(phrase, options = {}) {
   if (state.isProcessing || state.isRecording) return;
   hideFeedback();
   setProcessingUI(true);
   try {
+    const historyPayload = state.chatHistory.slice(-6).map((t) => ({ role: t.role, text: t.text }));
     const payload = await fetchJson(
       '/api/voice/text',
       {
@@ -1055,6 +1305,7 @@ async function submitPhraseText(phrase, options = {}) {
         body: JSON.stringify({
           text: phrase,
           confirm_new: Boolean(options.confirmNew),
+          history: historyPayload,
         }),
       },
       30_000,
@@ -1092,19 +1343,24 @@ async function handleVoiceResponse(payload) {
   }
 
   renderResultCard(payload);
-  speakText(payload.spoken_reply, payload.tts_locale || 'hi-IN');
-  announce(payload.spoken_reply || 'Khata updated');
+  const replyLocale = payload.tts_locale || 'en-IN';
+  const replyText = payload.spoken_reply || payload.message || '';
+  recordConversationExchange(payload.transcript, replyText, replyLocale);
+  void speakText(replyText, replyLocale);
+  announce(replyText || 'Khata updated');
   if (payload.transaction?.id) {
     const label = payload.customer_name
       ? `${payload.customer_name}: ${formatInr(payload.total_amount)} saved`
       : 'Khata entry saved';
     showToast(label, payload.transaction.id);
   }
-  await Promise.all([
-    loadLedger(state.searchQuery, payload.customer?.id ?? null),
-    loadRecovery(),
-    loadWeeklySummary(), loadDashboard(),
-  ]);
+  if (payload.intent !== 'chat') {
+    await Promise.all([
+      loadLedger(state.searchQuery, payload.customer?.id ?? null),
+      loadRecovery(),
+      loadWeeklySummary(), loadDashboard(),
+    ]);
+  }
 }
 
 const LANGUAGE_LABELS = {
@@ -1163,6 +1419,12 @@ function renderResultCard(payload) {
       classes: 'bg-sky-50 border-sky-300 text-sky-900',
       amountLabel: 'Updated Amount',
     },
+    chat: {
+      iconId: 'icon-message-circle',
+      label: 'Assistant Reply',
+      classes: 'bg-sky-50 border-sky-300 text-sky-900',
+      amountLabel: '',
+    },
     unknown: {
       iconId: 'icon-alert-triangle',
       label: 'Needs Clarification',
@@ -1183,11 +1445,16 @@ function renderResultCard(payload) {
   const langName = LANGUAGE_LABELS[payload.detected_language] || (payload.detected_language || '').toUpperCase();
   els.resultLangBadge.textContent = langName ? `Detected: ${langName}` : '';
   els.resultHeading.textContent =
-    payload.intent === 'daily_summary'
-      ? "Today's Shop Hisaab"
-      : payload.customer_name
-        ? `${payload.customer_name}'s Khata`
-        : 'Voice Entry';
+    payload.intent === 'chat'
+      ? 'Zabaani Assistant'
+      : payload.intent === 'daily_summary'
+        ? "Today's Shop Hisaab"
+        : payload.customer_name
+          ? `${payload.customer_name}'s Khata`
+          : 'Voice Entry';
+  if (els.resultAmountWrap) {
+    els.resultAmountWrap.hidden = payload.intent === 'chat';
+  }
   els.resultAmountLabel.textContent = badgeMeta.amountLabel;
   const prevAmt = state.lastDisplayedAmount || 0;
   const nextAmt = Number(payload.total_amount) || 0;
@@ -2957,6 +3224,25 @@ window.addEventListener('storage', (event) => {
 
 applyThemePreference(readStoredTheme(), false);
 applyLargeTextPreference(readStoredLargeText(), false);
+
+if (els.voiceChatForm) {
+  els.voiceChatForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const q = (els.voiceChatInput?.value || '').trim();
+    if (!q || state.isProcessing || state.isRecording) return;
+    unlockSpeechSynthesis();
+    els.voiceChatInput.value = '';
+    void submitPhraseText(q);
+  });
+}
+
+if (els.clearChatBtn) {
+  els.clearChatBtn.addEventListener('click', () => {
+    state.chatHistory = [];
+    renderChatThread();
+    announce('Conversation cleared.');
+  });
+}
 
 if ('speechSynthesis' in window) {
   window.speechSynthesis.getVoices();

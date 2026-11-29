@@ -690,3 +690,16 @@ button.bg-red-800 {
     transform: none;
   }
 }
+
+/* Conversational assistant bubbles */
+.chat-bubble-user {
+  background-color: var(--z-orange-bg);
+  border: 1px solid var(--z-orange-border);
+  color: var(--z-text-main);
+}
+
+.chat-bubble-assistant {
+  background-color: var(--z-bg-subtle);
+  border: 1px solid var(--z-border);
+  color: var(--z-text-main);
+}

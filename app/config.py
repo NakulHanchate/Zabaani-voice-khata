@@ -81,6 +81,11 @@ def get_gemini_model() -> str:
     return os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
 
 
+def get_gemini_tts_model() -> str:
+    """Return the configured Gemini text-to-speech model identifier."""
+    return os.getenv("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts").strip() or "gemini-2.5-flash-preview-tts"
+
+
 def get_database_path() -> Path:
     """Return the resolved SQLite database file path."""
     raw = os.getenv("DATABASE_PATH", "./data/zabaani.db").strip() or "./data/zabaani.db"

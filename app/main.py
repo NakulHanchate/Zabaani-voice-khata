@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import inspect
+import json
 import logging
 import secrets
 import time
@@ -60,10 +61,12 @@ from app.gemini_service import (
     extract_from_audio,
     extract_from_text,
     extract_import_from_photo,
+    synthesize_speech_wav,
 )
 from app.models import (
     AskLedgerResponse,
     AskRequest,
+    ChatHistoryTurn,
     CustomerLedgerOut,
     CustomerUpdate,
     DailySummaryOut,
@@ -77,6 +80,7 @@ from app.models import (
     StatusOut,
     TextVoiceRequest,
     TransactionAmountUpdate,
+    TtsRequest,
     VoiceExtraction,
     VoiceProcessResponse,
     WeeklySummaryOut,
@@ -390,6 +394,27 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
     shop_upi_id = get_shop_upi_id()
     shop_name = get_shop_name()
 
+    if extraction.intent == "chat":
+        reply = (extraction.spoken_reply or "").strip() or (
+            "I am here to help with your khata and shop questions. Please ask anything."
+            if lang.lower().startswith("en")
+            else "Main aapke khata aur dukaan se jude kisi bhi sawaal mein madad ke liye taiyaar hoon."
+        )
+        return VoiceProcessResponse(
+            ok=True,
+            status="success",
+            message=reply,
+            api_key_configured=True,
+            transcript=extraction.transcript,
+            detected_language=lang,
+            tts_locale=locale,
+            intent="chat",
+            spoken_reply=reply,
+            shop_upi_id=shop_upi_id,
+            shop_name=shop_name,
+            total_receivable=get_total_receivable(),
+        )
+
     if extraction.intent == "daily_summary":
         summary = get_daily_summary()
         reply = _format_daily_summary_reply(summary, lang)
@@ -543,6 +568,9 @@ def _apply_extraction_core(extraction: VoiceExtraction, confirm_new: bool = Fals
             )
 
         reply = _format_balance_reply(customer.name, customer.balance, lang)
+        extracted_reply = (extraction.spoken_reply or "").strip()
+        if extracted_reply and format_inr(customer.balance) in extracted_reply and len(extracted_reply) > len(reply):
+            reply = extracted_reply
         whatsapp_url = build_whatsapp_bill_url(
             customer_name=customer.name,
             balance=customer.balance,
@@ -1031,16 +1059,23 @@ async def _call_blocking_extractor(fn, *args, **kwargs):
         try:
             return fn(*args, **kwargs)
         except TypeError:
-            stripped = {k: v for k, v in kwargs.items() if k not in ("api_key_override", "clip_name")}
-            if len(stripped) == len(kwargs):
+            # First strip optional session/demo params while preserving history if supported
+            no_auth = {k: v for k, v in kwargs.items() if k not in ("api_key_override", "clip_name")}
+            if len(no_auth) != len(kwargs):
+                try:
+                    return fn(*args, **no_auth)
+                except TypeError:
+                    pass
+            stripped = {k: v for k, v in no_auth.items() if k != "history"}
+            if len(stripped) != len(no_auth):
+                try:
+                    return fn(*args, **stripped)
+                except TypeError:
+                    pass
+            minimal = {k: v for k, v in stripped.items() if k == "mime_type"}
+            if minimal == stripped:
                 raise
-            try:
-                return fn(*args, **stripped)
-            except TypeError:
-                minimal = {k: v for k, v in stripped.items() if k == "mime_type"}
-                if minimal == stripped:
-                    raise
-                return fn(*args, **minimal)
+            return fn(*args, **minimal)
 
     result = await run_in_threadpool(_invoke)
     if inspect.isawaitable(result):
@@ -1048,11 +1083,34 @@ async def _call_blocking_extractor(fn, *args, **kwargs):
     return result
 
 
+def _parse_form_history(raw_history: str | None) -> list[dict[str, str]]:
+    """Safely parse optional JSON-encoded conversation history from multipart form uploads."""
+    if not raw_history or not raw_history.strip():
+        return []
+    try:
+        loaded = json.loads(raw_history)
+    except Exception:
+        return []
+    if not isinstance(loaded, list):
+        return []
+    cleaned: list[dict[str, str]] = []
+    for item in loaded[-6:]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            turn = ChatHistoryTurn.model_validate(item)
+            cleaned.append({"role": turn.role, "text": turn.text})
+        except Exception:
+            continue
+    return cleaned
+
+
 @app.post("/api/voice", response_model=VoiceProcessResponse)
 async def process_voice_audio(
     audio: UploadFile = File(...),
     mime_type: str | None = Form(default=None),
     confirm_new: bool = Form(default=False),
+    history: str | None = Form(default=None),
     x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
 ) -> VoiceProcessResponse:
     """Process recorded audio via Gemini 2.5 Flash and update the SQLite ledger."""
@@ -1083,10 +1141,13 @@ async def process_voice_audio(
         )
 
     effective_mime = mime_type or audio.content_type or "audio/webm"
+    parsed_history = _parse_form_history(history)
     extract_kwargs: dict[str, object] = {
         "mime_type": effective_mime,
         "api_key_override": x_gemini_api_key,
     }
+    if parsed_history:
+        extract_kwargs["history"] = parsed_history
     if demo and audio.filename:
         extract_kwargs["clip_name"] = audio.filename
 
@@ -1149,10 +1210,13 @@ async def process_voice_phrase(
         return _key_not_set_response()
 
     try:
+        text_kwargs: dict[str, object] = {"api_key_override": x_gemini_api_key}
+        if payload.history:
+            text_kwargs["history"] = [{"role": t.role, "text": t.text} for t in payload.history]
         extraction = await _call_blocking_extractor(
             extract_from_text,
             payload.text,
-            api_key_override=x_gemini_api_key,
+            **text_kwargs,
         )
     except RuntimeError as exc:
         if "key not set" in str(exc).lower():
@@ -1193,6 +1257,57 @@ async def process_voice_phrase(
         api_key_configured=key_ready,
         demo_mode=demo,
     )
+
+
+@app.post("/api/tts")
+async def synthesize_tts_audio(
+    payload: TtsRequest,
+    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-Api-Key"),
+) -> Response:
+    """Fallback server-side TTS endpoint via Gemini TTS when browser voices are unavailable."""
+    if not is_api_key_configured(x_gemini_api_key):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "ok": False,
+                "status": "key_not_set",
+                "message": "Gemini API key not set for voice synthesis.",
+            },
+        )
+    try:
+        wav_bytes = await _call_blocking_extractor(
+            synthesize_speech_wav,
+            payload.text,
+            locale=payload.locale,
+            api_key_override=x_gemini_api_key,
+        )
+    except RuntimeError as exc:
+        if "key not set" in str(exc).lower():
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "ok": False,
+                    "status": "key_not_set",
+                    "message": "Gemini API key not set for voice synthesis.",
+                },
+            )
+        return JSONResponse(
+            status_code=502,
+            content={"ok": False, "status": "error", "message": "Could not synthesize speech right now."},
+        )
+    except genai_errors.APIError as exc:
+        logger.warning("Gemini APIError during TTS synthesis: code=%s status=%s", exc.code, exc.status)
+        return JSONResponse(
+            status_code=502,
+            content={"ok": False, "status": "error", "message": _classify_gemini_error(exc)},
+        )
+    except Exception:
+        logger.exception("Gemini TTS synthesis failed")
+        return JSONResponse(
+            status_code=502,
+            content={"ok": False, "status": "error", "message": "Text-to-speech synthesis unavailable right now."},
+        )
+    return Response(content=wav_bytes, media_type="audio/wav")
 
 
 @app.post("/api/import/photo", response_model=ImportPhotoResponse)

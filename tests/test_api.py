@@ -1324,6 +1324,121 @@ def test_benchmark_harness_runs_cleanly_in_process(monkeypatch: pytest.MonkeyPat
     assert rc == 0
 
 
+def test_chat_intent_any_language_history_and_tts_fallback(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    from types import SimpleNamespace
+    import app.gemini_service as gemini_svc
+
+    # 1. General question -> intent="chat" returns ok=True with multi-sentence reply and no DB mutation
+    before_count = client.get("/api/ledger").json()["customer_count"]
+    captured_histories: list[object] = []
+
+    def fake_chat(phrase: str, api_key_override: str | None = None, history=None) -> VoiceExtraction:
+        captured_histories.append(history)
+        return VoiceExtraction(
+            transcript=phrase,
+            detected_language="Malayalam",
+            tts_locale="ml-IN",
+            intent="chat",
+            spoken_reply=(
+                "UPI is an instant bank-to-bank payment system in India. "
+                "Customers scan your shop QR code using any UPI app to pay directly. "
+                "There is no cash handling needed."
+            ),
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_text", fake_chat)
+    chat_res = client.post(
+        "/api/voice/text",
+        headers={"X-Gemini-Api-Key": "AIzaChatTestKey12345"},
+        json={
+            "text": "What is UPI?",
+            "history": [
+                {"role": "user", "text": "Namaste"},
+                {"role": "assistant", "text": "Namaste, main kaise madad kar sakta hoon?"},
+            ],
+        },
+    )
+    assert chat_res.status_code == 200
+    body = chat_res.json()
+    assert body["ok"] is True
+    assert body["status"] == "success"
+    assert body["intent"] == "chat"
+    assert body["detected_language"] == "Malayalam"
+    assert body["tts_locale"] == "ml-IN"
+    assert "bank-to-bank" in body["spoken_reply"]
+    assert "no cash handling" in body["spoken_reply"]
+    assert client.get("/api/ledger").json()["customer_count"] == before_count
+    assert captured_histories[-1] == [
+        {"role": "user", "text": "Namaste"},
+        {"role": "assistant", "text": "Namaste, main kaise madad kar sakta hoon?"},
+    ]
+
+    # 2. Invalid tts_locale falls back cleanly to "en-IN", while Tamil/Telugu pass
+    ta_model = VoiceExtraction(detected_language="ta", tts_locale="ta-in", intent="chat", spoken_reply="Vanakkam.")
+    assert ta_model.tts_locale == "ta-IN"
+    invalid_model = VoiceExtraction(detected_language="Custom", tts_locale="invalid_locale_123", intent="chat")
+    assert invalid_model.tts_locale == "en-IN"
+
+    # 3. Multipart /api/voice forwards JSON-encoded history cleanly
+    def fake_audio_chat(audio_bytes: bytes, mime_type: str | None = None, history=None) -> VoiceExtraction:
+        captured_histories.append(history)
+        return VoiceExtraction(
+            transcript="Explain more",
+            detected_language="te",
+            tts_locale="te-IN",
+            intent="chat",
+            spoken_reply="Idhi chala sulabham. Mee QR code scan cheyandi.",
+        )
+
+    monkeypatch.setattr(main_module, "extract_from_audio", fake_audio_chat)
+    aud_res = client.post(
+        "/api/voice",
+        headers={"X-Gemini-Api-Key": "AIzaChatTestKey12345"},
+        files={"audio": ("q.webm", b"OggS-mock-audio-bytes", "audio/webm")},
+        data={"history": json.dumps([{"role": "user", "text": "What is UPI?"}])},
+    )
+    assert aud_res.status_code == 200
+    assert aud_res.json()["tts_locale"] == "te-IN"
+    assert captured_histories[-1] == [{"role": "user", "text": "What is UPI?"}]
+
+    # 4. POST /api/tts returns 503 key_not_set without key, and valid WAV bytes when mocked
+    no_key_tts = client.post("/api/tts", json={"text": "Hello shopkeeper", "locale": "en-IN"})
+    assert no_key_tts.status_code == 503
+    assert no_key_tts.json()["status"] == "key_not_set"
+
+    class FakeTtsClient:
+        def __init__(self, api_key: str) -> None:
+            self.models = self
+
+        def generate_content(self, **kwargs):
+            inline = SimpleNamespace(data=b"\x00\x00" * 480, mime_type="audio/L16;rate=24000")
+            return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[SimpleNamespace(inline_data=inline)]))])
+
+    monkeypatch.setattr(gemini_svc.genai, "Client", FakeTtsClient)
+    tts_ok = client.post(
+        "/api/tts",
+        headers={"X-Gemini-Api-Key": "AIzaTtsKey123456"},
+        json={"text": "Namaste Ramesh ji", "locale": "hi-IN"},
+    )
+    assert tts_ok.status_code == 200
+    assert tts_ok.headers["content-type"] == "audio/wav"
+    assert tts_ok.content.startswith(b"RIFF")
+
+    # 5. Frontend typed chat UI, history, voiceschanged & /api/tts fallback contract
+    html = client.get("/").text
+    js = client.get("/static/app.js").text
+    assert 'id="voice-chat-form"' in html
+    assert 'id="voice-chat-input"' in html
+    assert 'id="chat-thread-list"' in html
+    assert "voiceschanged" in js
+    assert "splitSpeechChunks" in js
+    assert "/api/tts" in js
+    assert ".innerHTML" not in js
+
+
 
 
 
