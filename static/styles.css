@@ -210,22 +210,26 @@ li {
 .bottom-nav-inner {
   max-width: 48rem;
   margin-inline: auto;
-  padding: 0.25rem 0.5rem;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 0.25rem 0.35rem;
+  display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 0.25rem;
+  justify-content: space-between;
+  gap: 0.2rem;
 }
 
 .nav-link {
+  flex: 1 1 0%;
+  min-width: 0;
   min-height: 48px;
-  min-width: 44px;
+  white-space: nowrap;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 0.125rem;
-  padding: 0.35rem 0.25rem;
+  padding: 0.35rem 0.2rem;
   border-radius: 0.75rem;
   border-bottom: 3px solid transparent;
   font-size: 0.7rem;
@@ -247,7 +251,7 @@ li {
 }
 
 .mobile-center-mic {
-  justify-self: center;
+  flex: 0 0 60px;
   width: 60px;
   height: 60px;
   margin-top: -1.35rem;
@@ -273,7 +277,7 @@ li {
 
 @media (min-width: 768px) {
   .bottom-nav-inner {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    justify-content: space-around;
   }
 
   .nav-link {

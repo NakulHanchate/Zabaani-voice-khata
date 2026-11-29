@@ -46,6 +46,7 @@ const state = {
   lastTransactionId: null,
   lastResultPayload: null,
   activeUpiUrl: '',
+  activeQrCustomer: null,
   copyStatusTimerId: null,
   lastCopyMessage: '',
   searchQuery: '',
@@ -150,6 +151,7 @@ const els = {
   resultEditAmountInput: document.getElementById('result-edit-amount-input'),
   resultEditCancelBtn: document.getElementById('result-edit-cancel-btn'),
   resultTranscript: document.getElementById('result-transcript'),
+  resultParsedChips: document.getElementById('result-parsed-chips'),
   resultNoiseTip: document.getElementById('result-noise-tip'),
   resultLimitWarning: document.getElementById('result-limit-warning'),
   resultSuggestionsContainer: document.getElementById('result-suggestions-container'),
@@ -175,6 +177,7 @@ const els = {
   upiQrSvgContainer: document.getElementById('upi-qr-svg-container'),
   upiQrVpa: document.getElementById('upi-qr-vpa'),
   upiQrDeepLink: document.getElementById('upi-qr-deep-link'),
+  upiMarkPaidBtn: document.getElementById('upi-mark-paid-btn'),
   copyUpiLinkBtn: document.getElementById('copy-upi-link-btn'),
   copyUpiStatus: document.getElementById('copy-upi-status'),
   deleteCustomerDialog: document.getElementById('delete-customer-dialog'),
@@ -1461,6 +1464,34 @@ function renderResultCard(payload) {
   animateAmountDisplay(els.resultAmount, nextAmt, prevAmt);
   state.lastDisplayedAmount = nextAmt;
   els.resultTranscript.textContent = payload.transcript ? `“${payload.transcript}”` : '—';
+  if (els.resultParsedChips) {
+    const chips = [];
+    const addChip = (labelText, toneClasses = 'bg-white border-stone-300 text-zinc-800') => {
+      const span = document.createElement('span');
+      span.className = `px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${toneClasses}`;
+      span.textContent = labelText;
+      chips.push(span);
+    };
+    if (payload.customer_name) {
+      addChip(`Customer: ${payload.customer_name}`, 'bg-orange-50 border-orange-300 text-[#9A3412]');
+    }
+    if (Array.isArray(payload.items)) {
+      for (const item of payload.items.slice(0, 3)) {
+        const qty = item.quantity ? ` ${item.quantity}` : '';
+        addChip(`Item: ${item.name}${qty}`);
+      }
+    }
+    if (payload.intent !== 'chat' && Number(payload.total_amount) > 0) {
+      addChip(`Amount: ${formatInr(payload.total_amount)}`, 'bg-emerald-50 border-emerald-300 text-emerald-900');
+    }
+    if (chips.length > 0) {
+      els.resultParsedChips.replaceChildren(...chips);
+      els.resultParsedChips.hidden = false;
+    } else {
+      els.resultParsedChips.replaceChildren();
+      els.resultParsedChips.hidden = true;
+    }
+  }
   const suggestions = Array.isArray(payload.suggestions) ? payload.suggestions : [];
   const showConfirmNew = Boolean(payload.can_confirm_new && payload.customer_name);
   els.resultNoiseTip.hidden = payload.status !== 'needs_clarification' || suggestions.length > 0;
@@ -1749,7 +1780,12 @@ function buildCustomerCard(customer, openCustomerId) {
     leftWrap.appendChild(overdueChip);
   }
 
-  if (customer.near_limit) {
+  if (customer.over_limit) {
+    const overChip = document.createElement('span');
+    overChip.className = 'over-limit-chip status-chip status-chip--over-limit px-2 py-0.5 rounded-md bg-red-100 text-red-950 border border-red-400 text-[11px] font-extrabold';
+    overChip.textContent = 'Over limit';
+    leftWrap.appendChild(overChip);
+  } else if (customer.near_limit) {
     const limitChip = document.createElement('span');
     limitChip.className = 'near-limit-chip status-chip status-chip--near-limit px-2 py-0.5 rounded-md bg-amber-100 text-amber-950 border border-amber-300 text-[11px] font-extrabold';
     limitChip.textContent = 'Near limit';
@@ -2446,6 +2482,12 @@ function openUpiQrDialog({ upiUrl, customerName, amount, shopName, shopUpiId, tr
   if (!upiUrl) return;
   const resolvedUrl = enrichUpiUrlWithRef(upiUrl, customerName, transactionId, customerId);
   state.activeUpiUrl = resolvedUrl;
+  const numericAmount = Number(amount) || 0;
+  state.activeQrCustomer = customerId && numericAmount > 0 ? { id: customerId, name: customerName || 'Customer', amount: numericAmount } : null;
+  if (els.upiMarkPaidBtn) {
+    els.upiMarkPaidBtn.hidden = !state.activeQrCustomer;
+    els.upiMarkPaidBtn.disabled = false;
+  }
   els.upiQrShopName.textContent = shopName || state.shopName;
   els.upiQrCustomer.textContent = customerName ? `Payment from ${customerName}` : 'Pending Balance';
   els.upiQrAmount.textContent = formatInr(amount);
@@ -3241,6 +3283,36 @@ if (els.clearChatBtn) {
     state.chatHistory = [];
     renderChatThread();
     announce('Conversation cleared.');
+  });
+}
+
+if (els.upiMarkPaidBtn) {
+  els.upiMarkPaidBtn.addEventListener('click', async () => {
+    const target = state.activeQrCustomer;
+    if (!target?.id) return;
+    els.upiMarkPaidBtn.disabled = true;
+    try {
+      const res = await fetchJson(`/api/customers/${target.id}/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: target.amount }),
+      }, 10_000);
+      els.upiQrDialog.close();
+      updateTotalReceivable(res.total_receivable);
+      announce(res.message || `Marked ${target.name} as paid.`);
+      if (res.transaction?.id) {
+        showToast(`${target.name}: ${formatInr(target.amount)} marked paid`, res.transaction.id);
+      }
+      await Promise.all([
+        loadLedger(state.searchQuery, target.id),
+        loadRecovery(),
+        loadWeeklySummary(),
+        loadDashboard(),
+      ]);
+    } catch (err) {
+      showFeedback(err.message || 'Could not mark balance as paid.');
+      els.upiMarkPaidBtn.disabled = false;
+    }
   });
 }
 

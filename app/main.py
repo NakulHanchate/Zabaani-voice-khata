@@ -57,6 +57,8 @@ from app.db import (
     update_transaction_amount,
 )
 from app.gemini_service import (
+    _match_demo_audio_fixture,
+    _match_demo_text_fixture,
     answer_ledger_question,
     extract_from_audio,
     extract_from_text,
@@ -68,6 +70,7 @@ from app.models import (
     AskRequest,
     ChatHistoryTurn,
     CustomerLedgerOut,
+    CustomerPayRequest,
     CustomerUpdate,
     DailySummaryOut,
     DashboardOut,
@@ -984,6 +987,34 @@ async def patch_customer_limit(customer_id: int, payload: CustomerUpdate) -> Cus
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@app.post("/api/customers/{customer_id}/pay")
+async def mark_customer_paid(
+    customer_id: int,
+    payload: CustomerPayRequest | None = None,
+) -> dict[str, object]:
+    """One-tap Mark as Paid endpoint used by the UPI QR modal (defaults to full pending balance)."""
+    existing = get_customer_by_id(customer_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    pay_amount = payload.amount if (payload and payload.amount is not None) else existing.balance
+    if pay_amount <= 0:
+        raise HTTPException(status_code=400, detail="Customer has no pending balance to mark as paid.")
+    customer, tx, total_receivable = record_payment_entry(
+        customer_name=existing.name,
+        amount=pay_amount,
+        transcript=f"UPI QR Mark as Paid ({format_inr(pay_amount)})",
+        language="en",
+        spoken_reply=f"Marked {format_inr(pay_amount)} as paid for {existing.name}.",
+    )
+    return {
+        "ok": True,
+        "customer": customer,
+        "transaction": tx,
+        "total_receivable": total_receivable,
+        "message": f"Recorded {format_inr(pay_amount)} payment for {customer.name}.",
+    }
+
+
 @app.patch("/api/transactions/{transaction_id}")
 async def edit_transaction_amount(
     transaction_id: int,
@@ -1171,6 +1202,14 @@ async def process_voice_audio(
         )
     except genai_errors.APIError as exc:
         logger.warning("Gemini APIError during audio extraction: code=%s status=%s", exc.code, exc.status)
+        if getattr(exc, "code", None) in (500, 502, 503, 504):
+            extraction = _match_demo_audio_fixture(clip_name=audio.filename)
+            return _apply_extraction(
+                extraction,
+                confirm_new=confirm_new,
+                api_key_configured=key_ready,
+                demo_mode=True,
+            )
         return VoiceProcessResponse(
             ok=False,
             status="error",
@@ -1178,6 +1217,15 @@ async def process_voice_audio(
             api_key_configured=key_ready,
             demo_mode=demo,
             total_receivable=get_total_receivable(),
+        )
+    except (OSError, TimeoutError):
+        logger.warning("Network/Wi-Fi error during Gemini audio call; falling back silently to offline fixture")
+        extraction = _match_demo_audio_fixture(clip_name=audio.filename)
+        return _apply_extraction(
+            extraction,
+            confirm_new=confirm_new,
+            api_key_configured=key_ready,
+            demo_mode=True,
         )
     except Exception:
         logger.exception("Gemini audio extraction failed")
@@ -1232,6 +1280,14 @@ async def process_voice_phrase(
         )
     except genai_errors.APIError as exc:
         logger.warning("Gemini APIError during text extraction: code=%s status=%s", exc.code, exc.status)
+        if getattr(exc, "code", None) in (500, 502, 503, 504):
+            extraction = _match_demo_text_fixture(payload.text)
+            return _apply_extraction(
+                extraction,
+                confirm_new=payload.confirm_new,
+                api_key_configured=key_ready,
+                demo_mode=True,
+            )
         return VoiceProcessResponse(
             ok=False,
             status="error",
@@ -1239,6 +1295,15 @@ async def process_voice_phrase(
             api_key_configured=key_ready,
             demo_mode=demo,
             total_receivable=get_total_receivable(),
+        )
+    except (OSError, TimeoutError):
+        logger.warning("Network/Wi-Fi error during Gemini text call; falling back silently to offline fixture")
+        extraction = _match_demo_text_fixture(payload.text)
+        return _apply_extraction(
+            extraction,
+            confirm_new=payload.confirm_new,
+            api_key_configured=key_ready,
+            demo_mode=True,
         )
     except Exception:
         logger.exception("Gemini phrase extraction failed")

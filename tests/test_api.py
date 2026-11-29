@@ -563,16 +563,21 @@ def test_recovery_endpoint_and_chase_today_ui(client: TestClient) -> None:
     assert res.status_code == 200
     data = res.json()
 
-    # Seeded data produces deterministic 0-7 bucket recovery order: Priya (425), Ramesh (380), Suresh (180)
-    assert [item["name"] for item in data["items"]] == ["Priya", "Ramesh", "Suresh"]
+    # Realistic seeded aging: Suresh 180 (35d -> 30+d, score=6300), Priya 425 (14d -> 8-30d, score=5950), Ramesh 380 (0d -> 0-7d, score=0)
+    assert [item["name"] for item in data["items"]] == ["Suresh", "Priya", "Ramesh"]
     assert data["total_pending"] == 985.0
-    assert data["total_8_30"] == 0.0
-    assert data["total_30_plus"] == 0.0
+    assert data["total_8_30"] == 425.0
+    assert data["total_30_plus"] == 180.0
 
-    priya = data["items"][0]
+    suresh = data["items"][0]
+    assert suresh["balance"] == 180.0
+    assert suresh["aging"]["days_30_plus"] == 180.0
+    assert suresh["aging"]["oldest_days"] >= 30
+
+    priya = data["items"][1]
     assert priya["balance"] == 425.0
-    assert priya["aging"]["days_0_7"] == 425.0
-    assert priya["aging"]["days_8_30"] == 0.0
+    assert priya["aging"]["days_0_7"] == 0.0
+    assert priya["aging"]["days_8_30"] == 425.0
     assert priya["aging"]["days_30_plus"] == 0.0
     decoded_msg = unquote(priya["whatsapp_reminder_url"].split("text=", 1)[1])
     assert "Priya" in decoded_msg
@@ -1010,6 +1015,8 @@ def test_per_customer_credit_limits_near_limit_and_non_blocking_warning(
     ).json()
     assert voice_res["ok"] is True
     assert voice_res["customer"]["balance"] == 580.0
+    assert voice_res["customer"]["over_limit"] is True
+    assert voice_res["customer"]["near_limit"] is False
     assert "450" in voice_res["limit_warning"]
     assert "limit" in voice_res["spoken_reply"].lower()
 
@@ -1018,10 +1025,12 @@ def test_per_customer_credit_limits_near_limit_and_non_blocking_warning(
     priya = [c for c in client.get("/api/ledger").json()["customers"] if c["name"] == "Priya"][0]
     assert priya["credit_limit"] == 500.0
     assert priya["near_limit"] is True
+    assert priya["over_limit"] is False
 
     # Unknown customer PATCH returns 404
     assert client.patch("/api/customers/999999", json={"credit_limit": 500.0}).status_code == 404
-    assert "Near limit" in client.get("/static/app.js").text
+    js_text = client.get("/static/app.js").text
+    assert "Near limit" in js_text and "Over limit" in js_text
 
 
 def test_correct_last_voice_intent_updates_latest_and_handles_empty_ledger(
@@ -1094,9 +1103,9 @@ def test_weekly_summary_endpoint_and_voice_intent(
     res = client.get("/api/summary/week")
     assert res.status_code == 200
     data = res.json()
-    # Seeded data: 240+140+525+680 = 1585 credit; 100+500 = 600 paid; 985 receivable
-    assert data["total_credit_week"] == 1585.0
-    assert data["total_paid_week"] == 600.0
+    # Seeded data: Ramesh 240+140=380 credit in last 7 days; Priya (14d) & Suresh (35d) are older
+    assert data["total_credit_week"] == 380.0
+    assert data["total_paid_week"] == 0.0
     assert data["total_receivable"] == 985.0
     assert len(data["daily_series"]) == 7
 
@@ -1118,9 +1127,8 @@ def test_weekly_summary_endpoint_and_voice_intent(
     ).json()
     assert voice_res["ok"] is True
     assert voice_res["intent"] == "weekly_summary"
-    assert voice_res["weekly_summary"]["total_credit_week"] == 1585.0
-    assert "1,585" in voice_res["spoken_reply"]
-    assert "600" in voice_res["spoken_reply"]
+    assert voice_res["weekly_summary"]["total_credit_week"] == 380.0
+    assert "380" in voice_res["spoken_reply"]
     assert "985" in voice_res["spoken_reply"]
     assert 'id="weekly-summary-section"' in client.get("/").text
 
@@ -1437,6 +1445,25 @@ def test_chat_intent_any_language_history_and_tts_fallback(
     assert "splitSpeechChunks" in js
     assert "/api/tts" in js
     assert ".innerHTML" not in js
+
+
+def test_judge_polish_nav_nowrap_parsed_chips_and_qr_mark_paid(client: TestClient) -> None:
+    html = client.get("/").text
+    css = client.get("/static/styles.css").text
+    js = client.get("/static/app.js").text
+    assert "flex-wrap: nowrap;" in css
+    assert 'id="result-parsed-chips"' in html
+    assert 'id="upi-mark-paid-btn"' in html
+    assert "Over limit" in js and "status-chip--over-limit" in js
+    assert "/pay" in js and "upiMarkPaidBtn" in js
+
+    priya = [c for c in client.get("/api/ledger").json()["customers"] if c["name"] == "Priya"][0]
+    pay_res = client.post(f"/api/customers/{priya['id']}/pay")
+    assert pay_res.status_code == 200
+    paid = pay_res.json()
+    assert paid["ok"] is True
+    assert paid["customer"]["balance"] == 0.0
+    assert paid["total_receivable"] == 560.0  # 985 - 425
 
 
 

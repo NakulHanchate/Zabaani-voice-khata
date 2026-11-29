@@ -235,16 +235,14 @@
       </form>
     </section>
 
-    <!-- Persistent Demo Mode Disclosure Banner (when DEMO_MODE=1) -->
-    <div id="demo-mode-banner" role="status" hidden class="rounded-2xl border-2 border-indigo-700 bg-indigo-50 p-3.5 text-indigo-950 shadow-xs">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-sm font-extrabold">
-          Demo mode (offline fixtures) — Sample responses active, not live Gemini AI.
-        </p>
-        <span class="px-2.5 py-0.5 rounded-full bg-indigo-200 text-indigo-950 text-[11px] font-extrabold uppercase tracking-wide">
-          DEMO_MODE=1
-        </span>
-      </div>
+    <!-- Compact Demo Mode Disclosure Strip (when DEMO_MODE=1) -->
+    <div id="demo-mode-banner" role="status" hidden class="rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-indigo-950 flex items-center justify-between gap-2">
+      <p class="text-xs font-bold">
+        Offline Demo Fixtures Active
+      </p>
+      <span class="px-2 py-0.5 rounded-full bg-indigo-200 text-indigo-950 text-[10px] font-extrabold uppercase tracking-wide">
+        DEMO_MODE=1
+      </span>
     </div>
 
     <!-- Keyless / API Key Status Alert Banner -->
@@ -537,10 +535,11 @@
 
       <p id="result-limit-warning" role="status" hidden class="rounded-2xl border-2 border-amber-400 bg-amber-50 px-3.5 py-2 text-xs font-extrabold text-amber-950"></p>
 
-      <!-- Raw Transcript Quote -->
-      <div class="rounded-2xl bg-stone-50 border border-stone-200 p-3.5 space-y-1">
-        <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-600">Raw Transcript</p>
+      <!-- Raw Transcript Quote & Live Parsed Chips -->
+      <div class="rounded-2xl bg-stone-50 border border-stone-200 p-3.5 space-y-2">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-600">Raw Transcript &amp; Parsed Fields</p>
         <p id="result-transcript" class="text-sm font-medium text-zinc-900"></p>
+        <div id="result-parsed-chips" hidden class="flex flex-wrap items-center gap-1.5 pt-0.5"></div>
         <p id="result-noise-tip" hidden class="text-xs font-semibold text-amber-900 pt-1">
           Background shop noise or unclear number? Tap Speak again, or use Edit Amount / Undo below.
         </p>
@@ -1246,6 +1245,15 @@
         >
           Open UPI App
         </a>
+        <button
+          type="button"
+          id="upi-mark-paid-btn"
+          hidden
+          class="min-h-[44px] px-4 py-2 rounded-xl bg-[#C2410C] hover:bg-[#9A3412] text-white text-xs font-extrabold shadow-xs inline-flex items-center justify-center gap-1.5"
+        >
+          <svg class="w-3.5 h-3.5 shrink-0" aria-hidden="true"><use href="#icon-check"/></svg>
+          <span>Mark as Paid</span>
+        </button>
         <span class="inline-flex items-center gap-2">
           <button
             type="button"

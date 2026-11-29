@@ -142,6 +142,7 @@ class CustomerLedgerOut(BaseModel):
     upi_url: str = ""
     credit_limit: float | None = None
     near_limit: bool = False
+    over_limit: bool = False
     aging: AgingBucketsOut = Field(default_factory=AgingBucketsOut)
     transactions: list[TransactionOut] = Field(default_factory=list)
 
@@ -153,6 +154,16 @@ class CustomerUpdate(BaseModel):
         default=None,
         ge=0.0,
         description="Per-customer credit limit in INR (null or 0 removes limit).",
+    )
+
+
+class CustomerPayRequest(BaseModel):
+    """One-tap payment payload from the UPI QR modal (defaults to full pending balance)."""
+
+    amount: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Optional payment amount in INR; defaults to customer's full pending balance.",
     )
 
 

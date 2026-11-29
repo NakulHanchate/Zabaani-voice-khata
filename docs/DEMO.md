@@ -14,7 +14,12 @@
 
 ---
 
-## Timestamped Script (`0:00` – `1:30`)
+## 3-Moment Multimodal Pitch Flow (`0:00` – `1:30`)
+
+Lead with the multimodal combo (**Voice → Vision → Intelligence**):
+1. **Voice:** Speak a mixed Hinglish/Kannada entry and show live parsed chips, ledger update, and spoken reply.
+2. **Vision:** Upload a handwritten notebook photo into **Import Paper Khata** for zero-friction onboarding.
+3. **Intelligence:** Use **Ask Your Khata** (*"Sabse zyada udhaar kisne liya?"*) and trigger a **WhatsApp Reminder** with a UPI link from realistic `8–30d` / `30+d` aging buckets.
 
 | Time | Screen Action | Spoken Presenter Script & Voice Input | What Judges See |
 | :--- | :--- | :--- | :--- |

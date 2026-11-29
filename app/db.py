@@ -445,7 +445,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
         },
         {
             "name": "Priya",
-            "offset_min": -120,
+            "offset_min": -20160,  # 14 days ago -> 8-30d overdue bucket
             "transactions": [
                 {
                     "tx_type": "credit",
@@ -453,7 +453,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                     "transcript": "Priya ke naam 5 kilo chawal 325 rupaye aur 2 kilo toor dal 200 rupaye udhaar likh do",
                     "language": "hinglish",
                     "spoken_reply": "Priya ke khaate mein ₹525 udhaar likh diya.",
-                    "offset_min": -120,
+                    "offset_min": -20160,
                     "items": [
                         ("Basmati Chawal", "5 kilo", 325.0),
                         ("Toor Dal", "2 kilo", 200.0),
@@ -465,14 +465,14 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                     "transcript": "Priya ne 100 rupaye jama kar diye",
                     "language": "hinglish",
                     "spoken_reply": "Priya ka ₹100 jama darj kar liya.",
-                    "offset_min": -30,
+                    "offset_min": -20000,
                     "items": [],
                 },
             ],
         },
         {
             "name": "Suresh",
-            "offset_min": -90,
+            "offset_min": -50400,  # 35 days ago -> 30+d overdue bucket
             "transactions": [
                 {
                     "tx_type": "credit",
@@ -480,7 +480,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                     "transcript": "Suresh ko 10 kilo gehu 340, 2 liter doodh 140 aur masala pack 200 udhaar likho",
                     "language": "hinglish",
                     "spoken_reply": "Suresh ke khaate mein ₹680 udhaar likh diya.",
-                    "offset_min": -90,
+                    "offset_min": -50400,
                     "items": [
                         ("Gehu", "10 kilo", 340.0),
                         ("Doodh", "2 liter", 140.0),
@@ -493,7 +493,7 @@ def _seed_sample_data(conn: sqlite3.Connection) -> None:
                     "transcript": "Suresh ne 500 rupaye jama kar diye",
                     "language": "hinglish",
                     "spoken_reply": "Suresh ke ₹500 jama kar liye gaye.",
-                    "offset_min": -15,
+                    "offset_min": -50000,
                     "items": [],
                 },
             ],
@@ -691,7 +691,10 @@ def _build_customer_out_and_balance_paise(
         limit_paise = rupees_to_paise(default_limit) if default_limit else None
 
     credit_limit_rs = paise_to_rupees(limit_paise) if (limit_paise is not None and limit_paise > 0) else None
-    near_limit = bool(limit_paise and limit_paise > 0 and balance_paise >= int(limit_paise * 0.8))
+    over_limit = bool(limit_paise and limit_paise > 0 and balance_paise > limit_paise)
+    near_limit = bool(
+        limit_paise and limit_paise > 0 and not over_limit and balance_paise >= int(limit_paise * 0.8)
+    )
 
     out = CustomerLedgerOut(
         id=row["id"],
@@ -705,6 +708,7 @@ def _build_customer_out_and_balance_paise(
         upi_url=upi_url,
         credit_limit=credit_limit_rs,
         near_limit=near_limit,
+        over_limit=over_limit,
         aging=aging,
         transactions=transactions,
     )
