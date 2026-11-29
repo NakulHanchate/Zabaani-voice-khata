@@ -1076,6 +1076,21 @@ async def remove_customer(customer_id: int) -> dict[str, object]:
     }
 
 
+def _is_network_exception(exc: BaseException) -> bool:
+    """Return True if exc (or its cause chain) is a network, DNS, or HTTP transport error."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, (OSError, TimeoutError)):
+            return True
+        mod = getattr(type(cur), "__module__", "") or ""
+        if mod.startswith(("httpx", "httpcore", "urllib", "ssl")):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
 def _classify_gemini_error(exc: genai_errors.APIError) -> str:
     """Return a clean user-facing message for Gemini API failures without leaking secrets."""
     msg = (getattr(exc, "message", None) or str(exc) or "").lower()
@@ -1225,16 +1240,16 @@ async def process_voice_audio(
             demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
-    except (OSError, TimeoutError):
-        logger.warning("Network/Wi-Fi error during Gemini audio call; falling back silently to offline fixture")
-        extraction = _match_demo_audio_fixture(clip_name=audio.filename)
-        return _apply_extraction(
-            extraction,
-            confirm_new=confirm_new,
-            api_key_configured=key_ready,
-            demo_mode=True,
-        )
-    except Exception:
+    except Exception as exc:
+        if _is_network_exception(exc):
+            logger.warning("Network/Wi-Fi error during Gemini audio call; falling back silently to offline fixture")
+            extraction = _match_demo_audio_fixture(clip_name=audio.filename)
+            return _apply_extraction(
+                extraction,
+                confirm_new=confirm_new,
+                api_key_configured=key_ready,
+                demo_mode=True,
+            )
         logger.exception("Gemini audio extraction failed")
         return VoiceProcessResponse(
             ok=False,
@@ -1303,16 +1318,16 @@ async def process_voice_phrase(
             demo_mode=demo,
             total_receivable=get_total_receivable(),
         )
-    except (OSError, TimeoutError):
-        logger.warning("Network/Wi-Fi error during Gemini text call; falling back silently to offline fixture")
-        extraction = _match_demo_text_fixture(payload.text)
-        return _apply_extraction(
-            extraction,
-            confirm_new=payload.confirm_new,
-            api_key_configured=key_ready,
-            demo_mode=True,
-        )
-    except Exception:
+    except Exception as exc:
+        if _is_network_exception(exc):
+            logger.warning("Network/Wi-Fi error during Gemini text call; falling back silently to offline fixture")
+            extraction = _match_demo_text_fixture(payload.text)
+            return _apply_extraction(
+                extraction,
+                confirm_new=payload.confirm_new,
+                api_key_configured=key_ready,
+                demo_mode=True,
+            )
         logger.exception("Gemini phrase extraction failed")
         return VoiceProcessResponse(
             ok=False,
